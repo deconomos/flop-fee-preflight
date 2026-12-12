@@ -1,0 +1,28 @@
+{
+  "name": "flop-fee-preflight",
+  "version": "0.1.0",
+  "description": "Read-only fee preflight for FLOP Testnet computeChannel.forceOpen: skip the open when the live fee or free balance would strand the wallet.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "flop-fee-preflight": "./preflight.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/lib.test.mjs",
+    "check": "node --check preflight.mjs && node --check lib.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@polkadot/api": "^16.0.0",
+    "@polkadot/util": "^14.0.3",
+    "@polkadot/util-crypto": "^14.0.3"
+  },
+  "keywords": [
+    "flop",
+    "testnet",
+    "fees",
+    "preflight"
+  ]
+}
