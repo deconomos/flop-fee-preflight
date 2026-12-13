@@ -185,3 +185,32 @@ node pre-arm.mjs --address <SS58> --session-dry-run --runner /path/to/run-sessio
 | `2` | error: bad argument, or the chain could not be read (never a go) |
 
 The result always has `submitted: false`, `claim_sent: false`. The chain read uses two connections and the highest finalized head, like the preflight. The runner is the only child process, `--dry-run` is always its first argument, `--runner-arg` refuses `--keystore`, `--password-env`, `--signer`, `--live`, `--no-dry-run` and similar, and `FLOP_PW_V2` is removed from its environment. A go is a signal to run `flop-fee-preflight` for the live quote right before any open; it is not a substitute for it.
+
+
+## 0.6.0: Lane selector
+
+A session needs a miner that has a live signed offer, is not run by the operator you are trying to stay independent of, and will not expire before the channel is open. `flop-lanes` (`lanes.mjs`) does that filtering as a pure, dependency-free module plus a read-only CLI. It never loads a key, never signs, never opens a channel and never sends anything but GET requests.
+
+Inputs: the public miner directory (`https://flopmesh.com/api/miners?all=1`, shape `{ head, data: [{ miner, operator, name, endpoint, model, ready, gasPaused }] }`), the signed offers from the public indexer (`https://mailbox.testnet.flop.network/api/session-offers`, rows `{ offer, publishedAt, venue, onChainFacts }`), and optionally a *pinned* list of miners you already vetted.
+
+| Rule | Default | Option |
+| --- | --- | --- |
+| Independence: operator, name or endpoint of a directory miner, and the venue or pinned operator of an offer, must not match the pattern; listed miner ids are never lanes | pattern `flopmesh` (case-insensitive, `""` disables it) | `--exclude-pattern`, `--exclude <ss58,...>` |
+| Readiness: `ready: true`, not `gasPaused`, `https://` endpoint and a model slug | on | |
+| Track record: on-chain `settledCount` of the offer row (pinned miners are exempt) | 1000 | `--min-settled` |
+| Price band: `minEscrow` between the floor and the escrow you will pay, and not above the hard cap (all inclusive) | 0.425 .. 0.5, cap 1.0 FLOP | `--min-offer`, `--escrow`, `--max-escrow` |
+| Duration: `maxDuration` at least 600 s | on | |
+| Freshness: `expiry` strictly greater than head + N blocks (Testnet blocks take about 2 s) | 60 | `--min-expiry-blocks` |
+| Dedupe: one row per `miner:nonce`, one lane per miner | on | |
+| Order: pinned miners first, then directory miners; newest `publishedAt` first | | |
+
+```
+node lanes.mjs --live --exclude <your-own-miner-ids> --min-expiry-blocks 240 --summary
+node lanes.mjs --directory-file miners.json --offers-file offers.json --pinned-file pinned.json --head 1366969 --min-expiry-blocks 240
+```
+
+stdout is one JSON object: `head`, `options`, `directory` (listed, added, dropped by reason), `rowsFetched`, `rowsExcluded`, `rowsUnique`, `validCount`, `laneCount`, `routableLaneCount`, `rejected` (counts by rule), `lanes[]` (miner, name, operator, endpoint, model, source `pinned|directory|indexer-extra`, routable, settledCount, offers, best offer). A lane with `routable: false` published a venue but is not in the directory or the pinned list, so there is no model slug to route to. Exit codes: 0 at least one lane, 10 no lane, 2 error. `--live` takes the head from the directory response, which can lag the chain: pass `--head` when you know it. A lane is only a candidate: confirm the offer with the official CLI (`session offers --miner ... --json`) and run the fee preflight before any open.
+
+The library exports `selectOffers`, `classifyDirectory`, `normalizeOptions`, `rowsFromIndexer`, `fetchLive`, `getJson`, `toWei`, `fromWei`, `runLanes`.
+
+**Replay tests.** `test/fixtures/lanes-1430.json` and `lanes-1440.json` are rebuilt from two saved session-runner dry-runs (a 33-lane run with the default 60-block freshness and a 16-lane run with `--min-expiry-blocks 240`). The raw indexer rows of those runs were not saved, so the fixtures keep what the summaries recorded (head block, number of valid offers, the miner names with a valid offer, the chosen offer) and fill in synthetic in-band offers for the other miners, plus decoys that every rule must reject. The tests assert that the selector reproduces 33 and 16 lanes (and 42 and 19 valid rows) from them.
