@@ -1,7 +1,7 @@
 {
   "name": "flop-fee-preflight",
-  "version": "0.5.0",
-  "description": "Read-only fee preflight for FLOP Testnet computeChannel.forceOpen with multi-RPC failover, a faucet status diagnostic, a historical fee-window analyzer, a cheap-window watcher, a redacting refill logger and a single go/no-go pre-arm check.",
+  "version": "0.6.0",
+  "description": "Read-only fee preflight for FLOP Testnet computeChannel.forceOpen with multi-RPC failover, a faucet status diagnostic, a historical fee-window analyzer, a cheap-window watcher, a redacting refill logger and a single go/no-go pre-arm check and a read-only lane selector for choosing independent miners.",
   "type": "module",
   "license": "MIT",
   "bin": {
@@ -10,15 +10,17 @@
     "flop-fee-windows": "./windows.mjs",
     "flop-fee-watch": "./watch.mjs",
     "flop-pre-arm": "./pre-arm.mjs",
-    "flop-refill-log": "./refill-log.mjs"
+    "flop-refill-log": "./refill-log.mjs",
+    "flop-lanes": "./lanes.mjs"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "node --check preflight.mjs && node --check lib.mjs && node --check rpc.mjs && node --check faucet.mjs && node --check faucet-diag.mjs && node --check fee-windows.mjs && node --check windows.mjs && node --check watch-fee.mjs && node --check watch.mjs && node --check refill-log.mjs && node --check pre-arm.mjs",
+    "check": "node --check preflight.mjs && node --check lib.mjs && node --check rpc.mjs && node --check faucet.mjs && node --check faucet-diag.mjs && node --check fee-windows.mjs && node --check windows.mjs && node --check watch-fee.mjs && node --check watch.mjs && node --check refill-log.mjs && node --check pre-arm.mjs && node --check lanes.mjs",
     "windows": "node windows.mjs",
     "watch": "node watch.mjs",
     "pre-arm": "node pre-arm.mjs",
-    "refill-log": "node refill-log.mjs"
+    "refill-log": "node refill-log.mjs",
+    "lanes": "node lanes.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -32,6 +34,8 @@
     "flop",
     "testnet",
     "fees",
-    "preflight"
+    "preflight",
+    "miners",
+    "lanes"
   ]
 }
