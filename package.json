@@ -1,16 +1,18 @@
 {
   "name": "flop-fee-preflight",
-  "version": "0.2.0",
-  "description": "Read-only fee preflight for FLOP Testnet computeChannel.forceOpen with multi-RPC failover, plus a read-only faucet status diagnostic.",
+  "version": "0.3.0",
+  "description": "Read-only fee preflight for FLOP Testnet computeChannel.forceOpen with multi-RPC failover, a faucet status diagnostic and a historical fee-window analyzer.",
   "type": "module",
   "license": "MIT",
   "bin": {
     "flop-fee-preflight": "./preflight.mjs",
-    "faucet-diag": "./faucet-diag.mjs"
+    "faucet-diag": "./faucet-diag.mjs",
+    "flop-fee-windows": "./windows.mjs"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "node --check preflight.mjs && node --check lib.mjs && node --check rpc.mjs && node --check faucet.mjs && node --check faucet-diag.mjs"
+    "check": "node --check preflight.mjs && node --check lib.mjs && node --check rpc.mjs && node --check faucet.mjs && node --check faucet-diag.mjs && node --check fee-windows.mjs && node --check windows.mjs",
+    "windows": "node windows.mjs"
   },
   "engines": {
     "node": ">=20"

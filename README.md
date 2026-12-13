@@ -64,7 +64,7 @@ Always check the RPC's genesis hash against the Testnet genesis in [llms.txt](ht
 
 ```sh
 npm run check   # syntax
-npm test        # decision logic, no network
+npm test        # decision logic, failover, fee windows; no network
 ```
 
 ## License
@@ -85,3 +85,22 @@ node preflight.mjs --address <SS58> --escrow 0.5 --rpc wss://testnet.flop.networ
 node faucet-diag.mjs
 npm test
 ```
+
+## 0.3.0: Historical fee-window analyzer
+
+The open fee is affine in `transactionPayment.nextFeeMultiplier` (about `0.00052 + 0.00846 x multiplier` FLOP for the preflight quote), and the multiplier on Testnet has swung between about 1x and 86x within a day. A failed open still pays its fee, so the useful question is not only "is it cheap now" but "when is it usually cheap".
+
+`flop-fee-windows` reads the multiplier at past blocks (read-only, raw storage at historical block hashes through the same failover RPC as the preflight), locates each block by its timestamp, and reports:
+
+- min / p10 / p25 / median / p75 / max of the multiplier and of the open fee in FLOP
+- the cheapest and priciest hours of the day (median per local hour; default zone `America/New_York`, DST aware)
+- runs of consecutive samples at or below 5x, the sharpest drop and rise, and how many samples were at or below 5x and 15x
+
+```
+node windows.mjs --hours 24 --step-minutes 15
+node windows.mjs --hours 72 --tz UTC --json
+```
+
+Flags: `--hours` (default 24, max 168), `--step-minutes` (default 60), `--rpc url1,url2`, `--tz <IANA zone>`, `--json`, `--help`. Exit 0 on success, 2 on error. It never loads a key, signs or submits.
+
+Notes: the fee model is the fitted line above, not a per-block `queryInfo`, so treat open fees as estimates (run `flop-fee-preflight` for the live quote before any open). Hour-of-day medians mix regimes when the fee market changes over the window; read them next to the cheap runs and the date range. Public nodes prune old state, so long look-backs stop at the oldest readable block and say so in the `pruned` field. Use the helpers directly from `fee-windows.mjs` (`estimateOpenFee`, `maxMultiplierThatFits`, `bucketByHour`, `rankHours`, `cheapRuns`).
