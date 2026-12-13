@@ -70,3 +70,18 @@ npm test        # decision logic, no network
 ## License
 
 MIT
+
+## 0.2.0: RPC failover and faucet diagnostic
+
+The public `wss://testnet.flop.network` endpoint drops WebSocket connections with `1006 Abnormal Closure` and rate-limits per-block reads with `-32999` ([flop-labs/network#3638](https://github.com/flop-labs/network/issues/3638)). A preflight that dies on a drop, or reads a lagging node, can give a stale fee multiplier or balance.
+
+- `--rpc url1,url2,...` takes comma-separated endpoints (default `wss://testnet.flop.network,https://testnet.flop.network`). The read reconnects with exponential backoff and jitter and fails over to the next endpoint on 1006, disconnect, timeout or rate limit. `https://` endpoints use stateless HTTP JSON-RPC, which has no websocket to drop.
+- Two independent connections each read the finalized head; the read is pinned to the one with the **highest** finalized block, and a node that answers with an older finalized head is rejected and retried. JSON output adds `finalized_heads_checked`, `rpc_used` and `rpc_stats`.
+- `--faucet-check` adds a `faucet` block from read-only GETs of `https://faucet.flop.network/limits` and `/health`. It never claims.
+- `faucet-diag` (`node faucet-diag.mjs [--json]`) prints the same: status, funded, queue depth/max, pending grants, remaining refill and starter pools, minimum refill spend, edge-cache headers on `/limits`, and whether `/health` reached the origin. Exit 0 accepting, 10 not accepting, 2 error. `Server-Timing` (`cfWorker`, `cfOrigin`) is reported when the server sends it; it appears on claim responses, not on these GETs, and `cfOrigin;dur=0` on a 503 means the edge answered without reaching the origin.
+
+```
+node preflight.mjs --address <SS58> --escrow 0.5 --rpc wss://testnet.flop.network,https://testnet.flop.network --faucet-check --json
+node faucet-diag.mjs
+npm test
+```
