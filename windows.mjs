@@ -30,7 +30,8 @@ async function main() {
     const run = await sampleHistory({ rpc, hours: o.hours, stepMinutes: o.stepMinutes });
     if (!run.samples.length) throw new Error("no readable samples (state pruned?)");
     const rep = analyze(run.samples, { tz: o.tz });
-    const out = { ...rep, endpoint: rpc.endpoint, headBlock: run.headBlock, avgBlockMs: Math.round(run.blockMs), requested: { hours: o.hours, stepMinutes: o.stepMinutes }, pruned: run.prunedAtMs ? formatTime(run.prunedAtMs, o.tz) : null, rpc_stats: run.rpc, zone: zoneLabel(Date.now(), o.tz), submitted: false };
+    const series = run.samples.filter((x) => !x.pruned).map((x) => ({ block: x.block, tsMs: x.tsMs, utc: new Date(x.tsMs).toISOString(), mult: x.mult }));
+    const out = { ...rep, series, endpoint: rpc.endpoint, headBlock: run.headBlock, avgBlockMs: Math.round(run.blockMs), requested: { hours: o.hours, stepMinutes: o.stepMinutes }, pruned: run.prunedAtMs ? formatTime(run.prunedAtMs, o.tz) : null, rpc_stats: run.rpc, zone: zoneLabel(Date.now(), o.tz), submitted: false };
     console.log(o.json ? JSON.stringify(out) : render(rep));
   } finally {
     await rpc.close();

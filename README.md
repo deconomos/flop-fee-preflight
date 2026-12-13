@@ -214,3 +214,17 @@ stdout is one JSON object: `head`, `options`, `directory` (listed, added, droppe
 The library exports `selectOffers`, `classifyDirectory`, `normalizeOptions`, `rowsFromIndexer`, `fetchLive`, `getJson`, `toWei`, `fromWei`, `runLanes`.
 
 **Replay tests.** `test/fixtures/lanes-1430.json` and `lanes-1440.json` are rebuilt from two saved session-runner dry-runs (a 33-lane run with the default 60-block freshness and a 16-lane run with `--min-expiry-blocks 240`). The raw indexer rows of those runs were not saved, so the fixtures keep what the summaries recorded (head block, number of valid offers, the miner names with a valid offer, the chosen offer) and fill in synthetic in-band offers for the other miners, plus decoys that every rule must reject. The tests assert that the selector reproduces 33 and 16 lanes (and 42 and 19 valid rows) from them.
+
+## 0.7.0: By-hour report
+
+`flop-hour-report` (`hours.mjs`, `hour-report.mjs`) joins what you already logged: faucet claim attempts and fee-multiplier samples, bucketed by hour of day (default America/New_York). It reads files only: no network, no signer, no claim POST.
+
+```
+flop-fee-windows --hours 72 --step-minutes 15 --json > fees.json     # 0.7.0 adds series[] (block, tsMs, utc, mult) to --json
+flop-hour-report --claim-log claims.log --claim-log claim-v2.log --refill-log refill-log.jsonl --fees fees.json --max-mult 15 --hours 72
+```
+
+- Fee side, per hour: sample count, share at or below `--max-mult`, median, min, max. A hour is only recommended with at least `--min-samples` samples (default 3); samples are de-duplicated by second and limited to `--hours`. Pre-arm fee reads in the refill JSONL count as samples too.
+- Claim side, per hour: attempts, status counts, share of 503, answered (non-503, or a logged `cfOrigin` duration above 0), accepted (200/202), landed, plus the cf-ray colo and `cfOrigin` when `flop-refill-log record` captured them. Text logs understood: `claims.log` BURST and CLI lines, `claim-v2.log` attempt lines, `async-direct` lines and `CLAIM_SUCCESS`.
+- Verdicts are honest about thin data: with fewer than 20 accepted claims the claim verdict is `insufficient_data` (no timing edge can be shown, use uniform retries); with 20 or more an hour is only flagged when its accepted share is at least 3 standard errors above the rest.
+- `--json` output always has `submitted:false` and `claim_sent:false`.
