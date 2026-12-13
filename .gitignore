@@ -1,2 +1,3 @@
 node_modules/
 *.log
+refill-log.jsonl
