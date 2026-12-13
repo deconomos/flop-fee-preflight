@@ -104,3 +104,40 @@ node windows.mjs --hours 72 --tz UTC --json
 Flags: `--hours` (default 24, max 168), `--step-minutes` (default 60), `--rpc url1,url2`, `--tz <IANA zone>`, `--json`, `--help`. Exit 0 on success, 2 on error. It never loads a key, signs or submits.
 
 Notes: the fee model is the fitted line above, not a per-block `queryInfo`, so treat open fees as estimates (run `flop-fee-preflight` for the live quote before any open). Hour-of-day medians mix regimes when the fee market changes over the window; read them next to the cheap runs and the date range. Public nodes prune old state, so long look-backs stop at the oldest readable block and say so in the `pruned` field. Use the helpers directly from `fee-windows.mjs` (`estimateOpenFee`, `maxMultiplierThatFits`, `bucketByHour`, `rankHours`, `cheapRuns`).
+
+## 0.4.0: Read-only fee-window watcher
+
+`flop-fee-watch` waits for (or checks once) a cheap fee window and reports it through its **exit code**, so a cron job or a session runner can gate on it with no extra dependencies. It reads `transactionPayment.nextFeeMultiplier` at the **finalized** head (the same state `flop-fee-preflight` decides on) through the failover RPC, estimates the open fee with the fee-window model, and never loads a key, signs or submits.
+
+```
+node watch.mjs --once --max-mult 15 --json                  # one check, one JSON object
+node watch.mjs --max-mult 15 --balance 1.2 --escrow 0.5     # wait until the open fits 1.2 FLOP
+node watch.mjs --max-mult 15 --timeout-min 360 && node preflight.mjs --address <wallet> --escrow 0.5 --max-multiplier 15 && <your session>
+npm run watch -- --once
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--max-mult <N>` | open when the multiplier is at or below N (default 15) |
+| `--max-open-fee <FLOP>` | also require the estimated open fee at or below this |
+| `--escrow <FLOP>` | escrow for the fit check (default 0.5; the fee model is fitted at 0.5 FLOP / 1200 s) |
+| `--balance <FLOP>` | also require escrow + fee-safety x fee to fit in this balance |
+| `--fee-safety <x>` | fee multiple reserved by the fit check (default 2, as the preflight) |
+| `--interval-sec <N>` | seconds between polls (default 30, minimum 5 so the public RPC is not hammered) |
+| `--timeout-min <N>` | give up after N minutes (default 0 = wait until the window opens) |
+| `--once` | check one time and exit |
+| `--rpc <url>` | endpoint, repeatable or comma-separated (default the two official Testnet endpoints, with failover) |
+| `--json` | print one JSON object only |
+
+**Exit codes**
+
+| Code | Meaning |
+| --- | --- |
+| `0` | window open: multiplier at or below the ceiling and, if given, the open fits `--max-open-fee` and `--balance` |
+| `2` | not met: still above the threshold (`--once`), timed out, or unreachable (the balance, escrow or open-fee limit leaves no multiplier at which the open fits; reported at once without polling) |
+| `1` | error: bad argument, or the RPC failed (`--once` fails on the first read error; polling tolerates transient errors and gives up after 5 in a row; each read tries up to 4 times with 10 s connect timeouts and endpoint failover) |
+
+Note the difference from `flop-fee-preflight` (0 safe, 10 skip, 2 error): the watcher uses 2 for "not met". The JSON result has `status` (`open`, `not_met`, `timeout`, `unreachable`, `error`), `exit_code`, `multiplier`, `block`, `est_open_fee_flop`, `required_flop`, `reasons`, `ceiling_multiplier`, `binding_limit`, `samples`, `elapsed_sec`, `rpc_used`, `rpc_stats` and `submitted:false`. A hit is a signal to run `flop-fee-preflight` (live quote, finalized balance, reserve) before any open; it is not a substitute for it.
+
+The library (`watch-fee.mjs`) exports `parseWatchArgs`, `ceilingFor`, `evaluate`, `watchFee`, `makeMultiplierReader`; `watchFee` takes an injected reader, clock and sleep, which is how the tests run offline.
+
