@@ -64,7 +64,7 @@ Always check the RPC's genesis hash against the Testnet genesis in [llms.txt](ht
 
 ```sh
 npm run check   # syntax
-npm test        # decision logic, failover, fee windows; no network
+npm test        # decision logic, failover, fee windows, watcher, refill logger, pre-arm; no network
 ```
 
 ## License
@@ -141,3 +141,47 @@ Note the difference from `flop-fee-preflight` (0 safe, 10 skip, 2 error): the wa
 
 The library (`watch-fee.mjs`) exports `parseWatchArgs`, `ceilingFor`, `evaluate`, `watchFee`, `makeMultiplierReader`; `watchFee` takes an injected reader, clock and sleep, which is how the tests run offline.
 
+
+## 0.5.0: Refill logger and pre-arm go/no-go
+
+Two more read-only tools for the stretch between "the faucet is refusing me" and "I can afford a session". Neither signs, loads a key, opens a channel or sends a claim.
+
+### `refill-log.mjs` (bin `flop-refill-log`)
+
+- `snapshot` does three GETs (`/limits`, `/health`, `/chain` on `https://faucet.flop.network`) and prints one JSON object: queue depth, pool balances, `verdict`, whether `/health` reached the origin (`cf-cache-status: DYNAMIC`), indexer lag, `asyncClaims`, the minimum refill spend. The fetch wrapper throws on any method except GET.
+- `record` stores a claim response **you already have** (it never sends one): status, an allow-list of headers (`cf-ray`, `server-timing`, `retry-after`, `server`, `date`, `content-type`, `cf-cache-status`, `x-flop-edge-cache`, `x-flop-claims-enabled`, `age`, `via`), and the body's `reason`, `action`, `queue`. `server-timing` is split into `cfEdge`/`cfOrigin`/`cfWorker`, and `edge_answered_without_origin` is true when `cfOrigin;dur=0`. That is the evidence in [#3566](https://github.com/flop-labs/network/issues/3566).
+- **Redaction.** Everything printed or written goes through `redact()`: `Bearer <value>`, JWT-shaped strings, signature-sized hex and `key=value` secrets are scrubbed in every string, and any field named like `receipt`, `token`, `authorization`, `signature`, `secret`, `password`, `mnemonic`, `seed`, `api_key`, `cookie` loses its value. Headers are an allow-list, so `Authorization` and `Set-Cookie` are dropped. An async 202 receipt is never copied; the record only says `has_receipt: true`. The log is a JSONL file with mode 0600.
+
+```
+node refill-log.mjs snapshot --log refill-log.jsonl
+node refill-log.mjs record --status 503 --header "cf-ray: a69526aafb97a561-IAD" --header "server-timing: cfEdge;dur=5,cfOrigin;dur=0,cfWorker;dur=266" --header "retry-after: 36" --body '{"reason":"faucet_busy","queue":"busy","retryAfterSeconds":36}' --label "async attempt 1"
+some-claim-client | node refill-log.mjs record --status 202 --body-file - --log refill-log.jsonl     # body with a receipt goes through stdin, not argv
+```
+
+Exit 0 ok, 2 error. The library exports `redact`, `redactString`, `pickHeaders`, `summarizeClaim`, `appendJsonl`, `recordClaim`, `snapshot`, `getOnly`.
+
+### `pre-arm.mjs` (bin `flop-pre-arm`)
+
+One read-only go/no-go before a session. It prints **one JSON object** to stdout and exits with a documented code.
+
+```
+node pre-arm.mjs --address <SS58> --escrow 0.5 --max-mult 15
+node pre-arm.mjs --address <SS58> --session-dry-run --runner /path/to/run-session.mjs --runner-arg=--directory
+```
+
+| Check | Passes when | Reason when it fails |
+| --- | --- | --- |
+| `balance` | finalized free FLOP >= escrow + fee-safety x fee **at the multiplier ceiling** + post-session reserve (defaults: 0.5 + 2 x fee(15x) + 0.5, about 1.2547 FLOP). `--min-free` overrides | `balance_below_required` |
+| `fee_multiplier` | finalized `nextFeeMultiplier` <= `--max-mult` (default 15) | `fee_multiplier_above_max` |
+| `faucet` | reported only (verdict, queue, async claims, origin reached); gating with `--require-faucet`, off with `--skip-faucet` | `faucet_<verdict>` (only with `--require-faucet`) |
+| `session_dry_run` | with `--session-dry-run`: the runner, started with `--dry-run` **always**, exits 0 with `wouldSubmit: true`. Skipped when a cheaper gate already failed | `session_dry_run_would_not_submit`, `session_dry_run_failed`, `session_dry_run_timeout` |
+
+**Exit codes**
+
+| Code | Meaning |
+| --- | --- |
+| `0` | **go**: every gating check passed |
+| `10` | **no-go**: at least one gating check failed; `reasons[]` says which (same code as `flop-fee-preflight` skip) |
+| `2` | error: bad argument, or the chain could not be read (never a go) |
+
+The result always has `submitted: false`, `claim_sent: false`. The chain read uses two connections and the highest finalized head, like the preflight. The runner is the only child process, `--dry-run` is always its first argument, `--runner-arg` refuses `--keystore`, `--password-env`, `--signer`, `--live`, `--no-dry-run` and similar, and `FLOP_PW_V2` is removed from its environment. A go is a signal to run `flop-fee-preflight` for the live quote right before any open; it is not a substitute for it.
