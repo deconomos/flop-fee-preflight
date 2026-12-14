@@ -13,13 +13,17 @@
 //   freshness      offer.expiry > head + --min-expiry-blocks (default 60)
 //   dedupe         rows with the same miner:nonce count once; one lane per miner
 //   order          pinned miners before directory miners, then newest publishedAt first
+//   no-serve       optional (--max-noserve-rate): a miner whose share of opened-but-never-served channels (unserved / (served + unserved), from the
+//                  offer row's on-chain reliability counters or a --noserve-stats file) is above the limit is dropped, or with --noserve-action last
+//                  sorted behind everyone else (--noserve-action rank drops nobody and also orders each group by rate); a miner with fewer than --min-channels channels is "unknown" and sorts behind the known-good ones
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
+import { countsFromReliability, loadStats, noServeInfo, noServeTier } from "./noserve.mjs";
 
 export const DIRECTORY_URL = "https://flopmesh.com/api/miners?all=1";
 export const OFFERS_URL = "https://mailbox.testnet.flop.network/api/session-offers";
 export const ONE_FLOP = 10n ** 18n;
-export const DEFAULTS = Object.freeze({ escrow: "0.5", maxEscrow: "1", minOffer: "0.425", minExpiryBlocks: 60, minSettled: 1000, minDurationSec: 600, excludePattern: "flopmesh", exclude: Object.freeze([]) });
+export const DEFAULTS = Object.freeze({ escrow: "0.5", maxEscrow: "1", minOffer: "0.425", minExpiryBlocks: 60, minSettled: 1000, minDurationSec: 600, excludePattern: "flopmesh", exclude: Object.freeze([]), maxNoserveRate: null, minChannels: 20, noserveAction: "exclude" });
 
 /** "0.425" -> plancks. Accepts a number or a decimal string with up to 18 decimals. */
 export function toWei(x) {
@@ -43,7 +47,12 @@ export function normalizeOptions(opts = {}) {
     minExpiryBlocks: nonNeg("minExpiryBlocks", m.minExpiryBlocks), minSettled: nonNeg("minSettled", m.minSettled), minDurationSec: nonNeg("minDurationSec", m.minDurationSec),
     excludePattern: m.excludePattern == null ? "" : String(m.excludePattern),
     exclude: [...new Set((Array.isArray(m.exclude) ? m.exclude : String(m.exclude || "").split(",")).map((s) => String(s).trim()).filter(Boolean))],
+    maxNoserveRate: m.maxNoserveRate == null ? null : String(m.maxNoserveRate).trim() === "" ? NaN : Number(m.maxNoserveRate), minChannels: nonNeg("minChannels", m.minChannels), noserveAction: String(m.noserveAction),
+    noserveStats: m.noserveStats instanceof Map ? m.noserveStats : null,
   };
+  if (o.maxNoserveRate != null && !(Number.isFinite(o.maxNoserveRate) && o.maxNoserveRate >= 0 && o.maxNoserveRate <= 1)) throw new Error("invalid maxNoserveRate (need 0..1): " + m.maxNoserveRate);
+  if (!Number.isInteger(o.minChannels)) throw new Error("invalid minChannels: " + m.minChannels);
+  if (!["exclude", "last", "rank"].includes(o.noserveAction)) throw new Error("invalid noserveAction (exclude, last or rank): " + o.noserveAction);
   o.escrowWei = toWei(o.escrow); o.maxEscrowWei = toWei(o.maxEscrow); o.minOfferWei = toWei(o.minOffer);
   o.excludeRe = o.excludePattern ? new RegExp(o.excludePattern, "i") : null; // empty pattern = no pattern exclusion (an empty RegExp would match everything)
   return o;
@@ -92,7 +101,19 @@ export function selectOffers({ pinned = [], directory = [], rows = [], head, opt
     const k = r.miner + ":" + r.offer.nonce; if (r.offer.nonce != null) { if (seen.has(k)) continue; seen.add(k); }
     uniq.push(r);
   }
-  const rejected = { independence: 0, settledFloor: 0, belowMinOffer: 0, aboveEscrow: 0, aboveMaxEscrow: 0, shortDuration: 0, expiresTooSoon: 0, unknownMinerNoVenue: 0 };
+  const rejected = { independence: 0, settledFloor: 0, belowMinOffer: 0, aboveEscrow: 0, aboveMaxEscrow: 0, shortDuration: 0, expiresTooSoon: 0, unknownMinerNoVenue: 0, noServe: 0 };
+  const nsOn = o.maxNoserveRate != null; const nsInfo = new Map(); // miner -> { info, tier, source }
+  const nsRankCmp = (x, y) => (x.known && y.known ? x.rateExact - y.rateExact : 0); // "rank": within a tier, the lower no-serve rate first
+  const nsFor = (r) => {
+    let e = nsInfo.get(r.miner);
+    if (!e) {
+      const fromStats = o.noserveStats ? o.noserveStats.get(r.miner) : null; const rel = (r.onChainFacts && r.onChainFacts.reliability) || null;
+      const counts = fromStats || countsFromReliability(rel); const info = noServeInfo(counts, o.minChannels);
+      e = { info, source: fromStats ? "stats-file" : counts ? "offer-reliability" : "none", tier: nsOn ? noServeTier(info, o.maxNoserveRate) : 0 };
+      nsInfo.set(r.miner, e);
+    }
+    return e;
+  };
   const valid = uniq.filter((r) => {
     const me = BigInt(r.offer.minEscrow); const exp = Number(r.offer.expiry); const cx = byMiner.get(r.miner);
     if (hits(o.excludeRe, JSON.stringify(r.venue || "")) || hits(o.excludeRe, (cx || {}).operator)) { rejected.independence++; return false; }
@@ -104,8 +125,9 @@ export function selectOffers({ pinned = [], directory = [], rows = [], head, opt
     if (!(Number(r.offer.maxDuration) >= o.minDurationSec)) { rejected.shortDuration++; return false; }
     if (!(exp > Number(head) + o.minExpiryBlocks)) { rejected.expiresTooSoon++; return false; }
     if (!(cx || r.venue)) { rejected.unknownMinerNoVenue++; return false; }
+    if (nsOn && o.noserveAction === "exclude" && nsFor(r).tier === 2) { rejected.noServe++; return false; }
     return true;
-  }).sort((a, b) => (Number(!!(byMiner.get(a.miner) || {}).fromDirectory) - Number(!!(byMiner.get(b.miner) || {}).fromDirectory)) || (b.publishedAt - a.publishedAt));
+  }).sort((a, b) => (nsOn ? nsFor(a).tier - nsFor(b).tier : 0) || (nsOn && o.noserveAction === "rank" ? nsRankCmp(nsFor(a).info, nsFor(b).info) : 0) || (Number(!!(byMiner.get(a.miner) || {}).fromDirectory) - Number(!!(byMiner.get(b.miner) || {}).fromDirectory)) || (b.publishedAt - a.publishedAt));
   const lanes = []; const laneIdx = new Map();
   for (const r of valid) {
     const cx = byMiner.get(r.miner);
@@ -115,14 +137,25 @@ export function selectOffers({ pinned = [], directory = [], rows = [], head, opt
       ln = { miner: r.miner, name: cx ? cx.name : null, operator: cx ? cx.operator : null, endpoint: cx ? cx.endpoint : venueUrl(r.venue), model: cx ? cx.model : null,
         source: !cx ? "indexer-extra" : cx.fromDirectory ? "directory" : "pinned", routable: !!(cx && cx.endpoint && cx.model),
         settledCount: rel.settledCount == null ? null : Number(rel.settledCount), offers: 0,
+        ...(nsOn || o.noserveStats ? { noserve: noserveField(nsFor(r), nsOn) } : {}),
         best: { minEscrowFlop: fromWei(r.offer.minEscrow), expiry: Number(r.offer.expiry), blocksToExpiry: Number(r.offer.expiry) - Number(head), publishedAt: r.publishedAt, modelHash: r.offer.modelHash || null } };
       laneIdx.set(r.miner, ln); lanes.push(ln);
     }
     ln.offers++;
   }
-  return { head: Number(head), options: publicOptions(o), directory: { listed: cls.listed, added: cls.added.length, dropped: cls.dropped }, rowsFetched: rows.length, rowsExcluded, rowsUnique: uniq.length, validCount: valid.length, laneCount: lanes.length, routableLaneCount: lanes.filter((l) => l.routable).length, rejected, lanes, valid };
+  let noserve;
+  if (nsOn) {
+    const seen = new Set(valid.map((r) => r.miner)); const dropped = [];
+    for (const r of uniq) if (!seen.has(r.miner) && nsInfo.has(r.miner) && nsInfo.get(r.miner).tier === 2 && o.noserveAction === "exclude" && !dropped.some((d) => d.miner === r.miner)) dropped.push({ miner: r.miner, name: (byMiner.get(r.miner) || {}).name || null, ...pubInfo(nsInfo.get(r.miner)) });
+    dropped.sort((a, b) => (b.rate - a.rate) || (b.channels - a.channels) || (a.miner < b.miner ? -1 : 1));
+    const cnt = { good: 0, unknown: 0, over: 0 }; for (const l of lanes) cnt[["good", "unknown", "over"][l.noserve.tier]]++;
+    noserve = { active: true, action: o.noserveAction, maxRate: o.maxNoserveRate, minChannels: o.minChannels, statsFile: !!o.noserveStats, lanes: cnt, excludedMiners: dropped, excludedCount: dropped.length };
+  }
+  return { head: Number(head), ...(noserve ? { noserve } : {}), options: publicOptions(o), directory: { listed: cls.listed, added: cls.added.length, dropped: cls.dropped }, rowsFetched: rows.length, rowsExcluded, rowsUnique: uniq.length, validCount: valid.length, laneCount: lanes.length, routableLaneCount: lanes.filter((l) => l.routable).length, rejected, lanes, valid };
 }
-function publicOptions(o) { return { escrow: o.escrow, maxEscrow: o.maxEscrow, minOffer: o.minOffer, minExpiryBlocks: o.minExpiryBlocks, minSettled: o.minSettled, minDurationSec: o.minDurationSec, excludePattern: o.excludePattern, exclude: o.exclude.length }; }
+function publicOptions(o) { return { escrow: o.escrow, maxEscrow: o.maxEscrow, minOffer: o.minOffer, minExpiryBlocks: o.minExpiryBlocks, minSettled: o.minSettled, minDurationSec: o.minDurationSec, excludePattern: o.excludePattern, exclude: o.exclude.length, ...(o.maxNoserveRate != null ? { maxNoserveRate: o.maxNoserveRate, minChannels: o.minChannels, noserveAction: o.noserveAction } : {}) }; }
+const pubInfo = (e) => ({ served: e.info.served, unserved: e.info.unserved, channels: e.info.channels, rate: e.info.rate, source: e.source });
+const noserveField = (e, on) => ({ ...pubInfo(e), status: !e.info.known ? "unknown" : !on ? "known" : e.tier === 2 ? "over" : "good", tier: e.tier });
 
 /** Accept either the API envelope ({data:[...]}) or a bare array. */
 export const unwrap = (j) => (Array.isArray(j) ? j : (j && Array.isArray(j.data) ? j.data : []));
@@ -170,15 +203,20 @@ export const LANES_USAGE = `usage: flop-lanes [--live | --directory-file <json> 
   --min-settled <N>          directory miners need settledCount >= N (default 1000)
   --exclude <ss58,...>       miner ids that must never be a lane (your own, the operator you are trying to stay independent of, ...)
   --exclude-pattern <regex>  case-insensitive; matches operator/name/endpoint/venue (default "flopmesh"; pass "" to disable)
+  --max-noserve-rate <0..1>  drop miners whose share of opened-but-never-served channels is above this (e.g. 0.2); unset = filter off
+  --min-channels <N>         channels (served + unserved) needed before a rate counts; fewer = "unknown", kept but ranked below known-good miners (default 20)
+  --noserve-stats <path>     stats JSON from flop-noserve (a recent window); default: the on-chain reliability counters in each offer row
+  --noserve-action <a>       exclude (default) drops over-limit miners; last keeps them and ranks them after everyone else;
+                             rank drops nobody and, inside each group, puts the lower no-serve rate first (use it when every lane is over the limit)
   --limit <N>                print at most N lanes (default all)
   --summary                  print counts only
   --help
 
-stdout: one JSON object { head, options, directory, rowsFetched, validCount, laneCount, routableLaneCount, rejected, lanes[] }.
+stdout: one JSON object { head, noserve (only with --max-noserve-rate), options, directory, rowsFetched, validCount, laneCount, routableLaneCount, rejected, lanes[] }.
 exit codes: 0 at least one lane, 10 no lane, 2 error. Read-only.`;
 
 export function parseLanesArgs(argv) {
-  const o = { live: false, directoryFile: null, offersFile: null, pinnedFile: null, head: null, limit: null, summary: false, help: false, opts: {} };
+  const o = { live: false, directoryFile: null, offersFile: null, pinnedFile: null, noserveStatsFile: null, head: null, limit: null, summary: false, help: false, opts: {} };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]; const next = () => { if (i + 1 >= argv.length) throw new Error(a + " needs a value"); return argv[++i]; };
     if (a === "--live") o.live = true;
@@ -191,6 +229,10 @@ export function parseLanesArgs(argv) {
     else if (a === "--min-offer") o.opts.minOffer = next();
     else if (a === "--min-expiry-blocks") o.opts.minExpiryBlocks = Number(next());
     else if (a === "--min-settled") o.opts.minSettled = Number(next());
+    else if (a === "--max-noserve-rate") o.opts.maxNoserveRate = next();
+    else if (a === "--min-channels") o.opts.minChannels = Number(next());
+    else if (a === "--noserve-stats") o.noserveStatsFile = next();
+    else if (a === "--noserve-action") o.opts.noserveAction = next();
     else if (a === "--exclude") o.opts.exclude = next();
     else if (a === "--exclude-pattern") o.opts.excludePattern = next();
     else if (a === "--limit") { o.limit = Number(next()); if (!Number.isInteger(o.limit) || o.limit < 0) throw new Error("invalid --limit"); }
@@ -221,7 +263,8 @@ export async function runLanes(argv, { fetchImpl = globalThis.fetch, log = (s) =
     if (head == null && dj && Number.isFinite(Number(dj.head))) head = Number(dj.head);
   }
   if (head == null || !Number.isFinite(head)) throw new Error("no head block: pass --head <N>");
-  const res = selectOffers({ pinned, directory, rows, head, opts: o.opts });
+  const opts = o.noserveStatsFile ? { ...o.opts, noserveStats: loadStats(readJson(o.noserveStatsFile)) } : o.opts;
+  const res = selectOffers({ pinned, directory, rows, head, opts });
   const out = { ...res, ...extra, read_only: true }; delete out.valid;
   if (o.summary) delete out.lanes; else if (o.limit != null) out.lanes = out.lanes.slice(0, o.limit);
   log(JSON.stringify(out));

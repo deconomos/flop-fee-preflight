@@ -1,0 +1,22 @@
+{
+ "version": 1,
+ "generatedAt": "2026-12-12T12:00:00.000Z",
+ "miners": {
+  "5aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+   "served": 1480,
+   "unserved": 90
+  },
+  "5bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+   "served": 5000,
+   "unserved": 5000
+  },
+  "5ddddddddddddddddddddddddddddddddddddddddddddddd": {
+   "served": 1000,
+   "unserved": 15
+  },
+  "5eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee": {
+   "served": 900,
+   "unserved": 300
+  }
+ }
+}

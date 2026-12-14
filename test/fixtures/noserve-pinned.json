@@ -1,0 +1,25 @@
+{
+ "topCandidates": [
+  {
+   "miner": "511111111111111111111111111111111111111111111111",
+   "name": "pin1",
+   "operator": "pinop1",
+   "endpoint": "https://pin1.example.net",
+   "model": "m/x"
+  },
+  {
+   "miner": "522222222222222222222222222222222222222222222222",
+   "name": "pin2",
+   "operator": "pinop2",
+   "endpoint": "https://pin2.example.net",
+   "model": "m/x"
+  },
+  {
+   "miner": "533333333333333333333333333333333333333333333333",
+   "name": "pin3",
+   "operator": "pinop3",
+   "endpoint": "https://pin3.example.net",
+   "model": "m/x"
+  }
+ ]
+}

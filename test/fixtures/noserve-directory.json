@@ -1,0 +1,50 @@
+{
+ "head": 100,
+ "data": [
+  {
+   "name": "na",
+   "operator": "opa",
+   "miner": "5aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "endpoint": "https://a.example.net",
+   "model": "m/x",
+   "ready": true,
+   "gasPaused": false
+  },
+  {
+   "name": "nb",
+   "operator": "opb",
+   "miner": "5bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "endpoint": "https://b.example.net",
+   "model": "m/x",
+   "ready": true,
+   "gasPaused": false
+  },
+  {
+   "name": "nc",
+   "operator": "opc",
+   "miner": "5ccccccccccccccccccccccccccccccccccccccccccccccc",
+   "endpoint": "https://c.example.net",
+   "model": "m/x",
+   "ready": true,
+   "gasPaused": false
+  },
+  {
+   "name": "nd",
+   "operator": "opd",
+   "miner": "5ddddddddddddddddddddddddddddddddddddddddddddddd",
+   "endpoint": "https://d.example.net",
+   "model": "m/x",
+   "ready": true,
+   "gasPaused": false
+  },
+  {
+   "name": "ne",
+   "operator": "ope",
+   "miner": "5eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "endpoint": "https://e.example.net",
+   "model": "m/x",
+   "ready": true,
+   "gasPaused": false
+  }
+ ]
+}

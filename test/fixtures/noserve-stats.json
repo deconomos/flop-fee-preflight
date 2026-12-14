@@ -1,0 +1,20 @@
+{
+ "version": 1,
+ "generatedAt": "2026-12-13T12:00:00.000Z",
+ "source": "indexer-reliability",
+ "basis": "delta-vs-baseline",
+ "miners": {
+  "5aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+   "served": 30,
+   "unserved": 30
+  },
+  "5bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+   "served": 50,
+   "unserved": 2
+  },
+  "5ddddddddddddddddddddddddddddddddddddddddddddddd": {
+   "served": 3,
+   "unserved": 0
+  }
+ }
+}

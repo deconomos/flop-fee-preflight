@@ -228,3 +228,35 @@ flop-hour-report --claim-log claims.log --claim-log claim-v2.log --refill-log re
 - Claim side, per hour: attempts, status counts, share of 503, answered (non-503, or a logged `cfOrigin` duration above 0), accepted (200/202), landed, plus the cf-ray colo and `cfOrigin` when `flop-refill-log record` captured them. Text logs understood: `claims.log` BURST and CLI lines, `claim-v2.log` attempt lines, `async-direct` lines and `CLAIM_SUCCESS`.
 - Verdicts are honest about thin data: with fewer than 20 accepted claims the claim verdict is `insufficient_data` (no timing edge can be shown, use uniform retries); with 20 or more an hour is only flagged when its accepted share is at least 3 standard errors above the rest.
 - `--json` output always has `submitted:false` and `claim_sent:false`.
+
+## 0.8.0: No-serve filter
+
+GitHub flop-labs/network#3668 reports that about a quarter of the channels an agent opens are never served: the miner accepts the open, the escrow stays locked, and nothing arrives until the refund window. A session that misses this way parks escrow you may not have to spare. 0.8.0 adds a read-only filter to `flop-lanes` and a stats builder, `flop-noserve`, to rank down or drop miners with a high no-serve rate. No signing, no wallet, no POST; both modules have zero dependencies.
+
+**Where the numbers come from.** Every signed-offer row of the public indexer (`GET https://mailbox.testnet.flop.network/api/session-offers`) carries `onChainFacts.reliability`, the indexer's per-miner counters derived from `computeChannel` events. A channel counts as
+
+- **served**: `settledCount`
+- **unserved**: `timeoutCount + voidedCount + forceOpenExpiredCount` (opened and refunded on timeout, voided, or a force-open the miner never acknowledged)
+- **rate** = unserved / (served + unserved)
+
+`offerOpenFailedCount` is not counted: the indexer marks it `weak_unattributed_timeout`. The counters are cumulative, so they give a lifetime rate, not a recent one. For a window, save two snapshots and subtract:
+
+~~~
+flop-noserve --live --out stats-0.json                                 # lifetime snapshot, now
+# ...a day later...
+flop-noserve --live --baseline stats-0.json --out day.json --top 10    # only what the last day added (new or reset miners are left out)
+flop-lanes --live --max-noserve-rate 0.2 --noserve-stats day.json --min-channels 20
+~~~
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `--max-noserve-rate <0..1>` | off | miners with a known rate above this are dropped (a rate equal to the limit is kept) |
+| `--min-channels <N>` | 20 | a miner with fewer channels (served + unserved), or no counters, is **unknown**: kept, but ranked after every known-good miner |
+| `--noserve-stats <file>` | the offer rows | stats file from `flop-noserve`; it overrides the row counters per miner, other miners fall back to the rows |
+| `--noserve-action exclude, last or rank` | exclude | `last` keeps over-limit miners and ranks them after the unknown ones; `rank` drops nobody and also orders each group by rate, lowest first |
+
+With the filter on, lanes are ordered known-good, then unknown, then over-limit (only with `last` or `rank`); inside each group the old order applies (pinned first, newest offer first), or lowest rate first with `rank`. Without `--max-noserve-rate` nothing changes. Each lane gets a `noserve` object (served, unserved, channels, rate, source `stats-file, offer-reliability or none`, status `good, unknown or over`), the result has a top-level `noserve` summary with the dropped miners (worst first), and `rejected.noServe` counts the dropped rows. The stats file is `{ version, generatedAt, basis, miners: { <ss58>: { served, unserved } } }`; an array of `{ miner, served, unserved }` or raw reliability objects is accepted too.
+
+**Read the limit against the data.** The no-serve rate is high across the whole network, so a fixed limit can leave you with no lane. On 2026-12-13 the lifetime counters put the network at 45.2% unserved (1,449,873 of 3,208,264 counted channels), and 1,012 of the 1,100 miners with at least 20 channels were above 20%. A cross-check of the raw events agrees on the size: over 400 finalized blocks (1376782 to 1377181, about 11 minutes) the `computeChannel` events were 5,163 `Settled` (every one with `miner_paid > 0`), 2,590 `TimedOutRefunded` and 142 `ForceOpenExpired` for 8,738 `ChannelOpened`, about a third of resolved channels unserved. So 0.2 with `exclude` is a strict setting. When every lane is over the limit, use `--noserve-action rank` (or `last`): nobody is dropped and the lowest rate goes first. Pick a drop limit from your own lane list, not from the 0.2 example.
+
+The library exports `countsFromReliability, entryCounts, noServeInfo, noServeTier, loadStats, statsFromRows, buildStats, worst, runNoserve`.
