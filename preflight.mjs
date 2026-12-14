@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// flop-fee-preflight: read-only check to run BEFORE any computeChannel.forceOpen.
+// flop-fee-preflight: read-only check to run BEFORE any channel open (openChannelWithProfiledOffer / openChannelWithOffer / forceOpen).
 // It never loads a keystore, never signs with a real key and never submits a transaction.
 import { ApiPromise, WsProvider, HttpProvider } from "@polkadot/api";
-import { cryptoWaitReady, randomAsU8a } from "@polkadot/util-crypto";
-import { u8aToHex } from "@polkadot/util";
+import { cryptoWaitReady } from "@polkadot/util-crypto";
 import { decide, formatFlop, multiplierToNumber, parseFlop } from "./lib.mjs";
 import { FailoverRpc, OFFICIAL_RPC, highestFinalized, parseEndpoints } from "./rpc.mjs";
 import { fetchFaucetLimits } from "./faucet.mjs";
+import { quoteOpenFee } from "./open-pricing.mjs";
 
 const USAGE = `usage: flop-fee-preflight --address <SS58> [options]
 
@@ -18,7 +18,7 @@ const USAGE = `usage: flop-fee-preflight --address <SS58> [options]
   --fee-safety <x>        multiply the live fee by x for the reserve (default 2)
   --reserve-floor <FLOP>  never reserve less than this for fees (default 0)
   --max-multiplier <x>    skip when nextFeeMultiplier is above x (default 20)
-  --max-duration-seconds  session duration used for the quote (default 1200)
+  --max-duration-seconds  session duration used for the forceOpen placeholder fallback (default 1200)
   --json                  print one JSON object only
 
 exit codes: 0 safe to open, 10 skip (do not submit), 2 error`;
@@ -70,28 +70,14 @@ async function main() {
     const bestFree = BigInt(bestAccount.data.free.toString());
     const multiplierRaw = BigInt((await at.query.transactionPayment.nextFeeMultiplier()).toString());
 
-    // queryInfo is weight and length based, so a placeholder identity (zeroed hashes) prices the same
-    // call the real open would be. The call is never dispatched.
+    // The open is priced on the call the official CLI/SDK really submits (openChannelWithProfiledOffer, plus openChannelWithOffer; max wins)
+    // via queryInfo on a fake-signed extrinsic. The old forceOpen placeholder quoted ~37% low at 46x and is now only a fallback. Never dispatched.
     const blockMs = BigInt(at.consts.babe.expectedBlockTime.toString());
     const maxDurationBlocks = (BigInt(o.maxDuration) * 1000n + blockMs - 1n) / blockMs;
-    const zero32 = new Uint8Array(32);
-    const tx = api.tx.computeChannel.forceOpen(
-      o.address, zero32, zero32, zero32, 0, randomAsU8a(32),
-      { max_turns: 1, max_duration: maxDurationBlocks, reattest_every: 1 },
-      escrow, BigInt(u8aToHex(randomAsU8a(8))),
-    );
-    const encoded = at.tx(tx.toU8a()).signFake(o.address, {
-      blockHash: head,
-      genesisHash: api.genesisHash,
-      nonce: account.nonce,
-      era: at.registry.createType("ExtrinsicEra", { current: header.number, period: 64 }),
-      runtimeVersion: api.runtimeVersion,
-      signedExtensions: at.registry.signedExtensions,
-    }).toU8a();
-    const info = await at.call.transactionPaymentApi.queryInfo(encoded, encoded.length);
-    return { header, finalizedFree, bestFree, multiplierRaw, fee: BigInt(info.partialFee.toString()) };
+    const quote = await quoteOpenFee({ api, at, address: o.address, head, header, nonce: account.nonce, escrow, maxDurationBlocks });
+    return { header, finalizedFree, bestFree, multiplierRaw, fee: quote.fee, quote };
     }, "preflight read");
-    const { header, finalizedFree, bestFree, multiplierRaw, fee } = read;
+    const { header, finalizedFree, bestFree, multiplierRaw, fee, quote } = read;
     const verdict = decide({
       finalizedFree, bestFree, escrow, fee,
       multiplier: multiplierToNumber(multiplierRaw),
@@ -106,6 +92,10 @@ async function main() {
       best_free_flop: formatFlop(bestFree),
       next_fee_multiplier: multiplierToNumber(multiplierRaw),
       live_fee_flop: formatFlop(fee),
+      fee_source: quote.feeSource,
+      fee_by_call_flop: Object.fromEntries(Object.entries(quote.byCall).map(([k, v]) => [k, formatFlop(v)])),
+      placeholder_fee_flop: quote.placeholderFee === null ? null : formatFlop(quote.placeholderFee),
+      ...(Object.keys(quote.problems).length ? { fee_problems: quote.problems } : {}),
       escrow_flop: formatFlop(escrow),
       reserve_flop: formatFlop(verdict.reserve),
       required_flop: formatFlop(verdict.required),
@@ -118,7 +108,7 @@ async function main() {
     if (o.json) console.log(JSON.stringify(out));
     else {
       for (const [k, v] of Object.entries(out)) console.log(`${k.padEnd(22)} ${typeof v === "object" ? JSON.stringify(v) : v}`);
-      console.log(verdict.ok ? "\nOK to open." : `\nSKIP: ${verdict.skip}. Do not submit forceOpen.`);
+      console.log(verdict.ok ? "\nOK to open." : `\nSKIP: ${verdict.skip}. Do not submit the open.`);
     }
     process.exitCode = verdict.ok ? 0 : 10;
   } finally {
