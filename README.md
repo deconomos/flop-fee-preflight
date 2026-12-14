@@ -1,6 +1,6 @@
 # flop-fee-preflight
 
-A small, read-only check to run **before** a FLOP Testnet `computeChannel.forceOpen`.
+A small, read-only check to run **before** a FLOP Testnet channel open (`openChannelWithProfiledOffer`, `openChannelWithOffer` or `forceOpen`).
 
 ## Why
 
@@ -14,7 +14,7 @@ For the wallet you pass, against the finalized head of the chain:
 
 1. **Finalized free balance** vs the best-block balance. If a refill is still ahead of finality, it refuses (`balance_not_finalized`).
 2. **`transactionPayment.nextFeeMultiplier`.** If it is above `--max-multiplier` (default 20), it refuses (`fee_multiplier_too_high`).
-3. **Live fee of the open.** It builds a `computeChannel.forceOpen` extrinsic with placeholder hashes, fake-signs it, and asks `transactionPaymentApi.queryInfo` for the fee. `queryInfo` is weight and length based, so the placeholder identity prices the same call a real open would be. The extrinsic is never dispatched.
+3. **Live fee of the open.** Since 0.9.0 it fake-signs the call the official CLI/SDK really submits, `computeChannel.openChannelWithProfiledOffer` (and `openChannelWithOffer`; the higher quote wins), and asks `transactionPaymentApi.queryInfo` for the fee. Only if neither real call can be built or priced does it fall back to the old `forceOpen` placeholder, and then `fee_source` says `placeholder-fallback`. The extrinsic is never dispatched. See 0.9.0 below.
 4. **Escrow plus reserve.** The reserve is `max(fee * --fee-safety, --reserve-floor)`. If `escrow + reserve` is above the finalized free balance, it refuses (`escrow_plus_reserve_exceeds_free`).
 
 It never loads a keystore, never signs with a real key and never submits a transaction. Output always includes `"submitted": false`.
@@ -56,7 +56,8 @@ Always check the RPC's genesis hash against the Testnet genesis in [llms.txt](ht
 
 ## Limits
 
-- It prices `forceOpen` as the runtime exposes it today (miner, model hash, measured root, decode policy hash, precision, channel id, params, escrow, nonce). If that call's signature changes, the script fails with an error instead of guessing.
+- It prices the open calls as the runtime exposes them today (`openChannelWithProfiledOffer`: offer, miner signature, measured root, decode policy hash, agent key, escrow, agent signature, settlement class, fee profile; `openChannelWithOffer` without the fee profile; `forceOpen` only as a fallback). A call whose signature changed is skipped with a reason in `fee_problems`; if no call can be priced the script errors instead of guessing.
+- The quote is for the bare open extrinsic. A session opened through `execute_via_session` (delegate key) wraps the call and costs a little more; keep the reserve multiple (`--fee-safety`).
 - Public RPC endpoints can sit behind several nodes that are a few blocks apart, so two runs a moment apart can report different finalized blocks. The fee can also move between the check and the submission, which is why the reserve is a multiple of the quote.
 - A passing check does not guarantee the open will succeed. It only avoids the specific failure of paying for an open that cannot afford itself.
 
@@ -64,8 +65,25 @@ Always check the RPC's genesis hash against the Testnet genesis in [llms.txt](ht
 
 ```sh
 npm run check   # syntax
-npm test        # decision logic, failover, fee windows, watcher, refill logger, pre-arm; no network
+npm test        # decision logic, open pricing, failover, fee windows, watcher, refill logger, pre-arm; no network
 ```
+
+## 0.9.0: Price the open on the real call
+
+0.8.0 and earlier priced a `computeChannel.forceOpen` placeholder. The official CLI/SDK does not submit that for an offer session: it submits `openChannelWithProfiledOffer` (or `openChannelWithOffer` when the offer has no fee profile), which is a larger call. At a 46.2x multiplier the placeholder quoted 0.3913 FLOP against 0.5371 FLOP for the real call, about 37% low, so a reserve built on the placeholder could be too small for a failed open (which still pays its fee).
+
+`flop-fee-preflight` now builds the real calls with the same argument order the SDK uses (zeroed hashes and signatures, default-typed offer and settlement class, `feeProfile 0`; queryInfo is weight and length based and these are fixed-size values), fake-signs them and asks `queryInfo`. The fee used is the **maximum of the real open calls** that priced. New JSON fields:
+
+| Field | Meaning |
+| --- | --- |
+| `fee_source` | `profiled` (the profiled open priced), `offer` (only the plain offer open priced) or `placeholder-fallback` (no real call could be built or priced; the old `forceOpen` quote is used) |
+| `fee_by_call_flop` | quote per call: `profiled`, `plain`, `placeholder` |
+| `placeholder_fee_flop` | the old 0.8.0 number, for comparison |
+| `fee_problems` | only when something was skipped: call name and the reason it could not be built or priced |
+
+`live_fee_flop` keeps its name and is now the chosen fee, so `reserve_flop`, `required_flop` and `max_safe_escrow_flop` follow it. If no call can be priced the tool exits 2 with `submitted:false` (fail closed) rather than using a zero fee. The module is `open-pricing.mjs` (`buildOpenCalls`, `priceOpenCalls`, `pickOpenFee`, `quoteOpenFee`); nothing is signed with a real key and nothing is submitted.
+
+Not changed: the fitted fee model in `fee-windows.mjs` (`estimateOpenFee`, used by `flop-pre-arm`, `flop-fee-watch` and `flop-fee-windows`) was fitted on the placeholder, so its offline estimates still run low by the same ratio. Use the live `preflight` number for the go/no-go on a real open.
 
 ## License
 
