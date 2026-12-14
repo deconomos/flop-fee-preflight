@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { PLACEHOLDER_FEE_MODEL, PROFILED_FEE_MODEL } from "../fee-model.mjs";
 import { spawnSync } from "node:child_process";
 import {
   DEFAULT_FEE_MODEL, analyze, bucketByHour, cheapRuns, estimateOpenFee, formatTime, hourOf, maxMultiplierThatFits,
@@ -35,14 +36,20 @@ test("summarize returns n, min, quartiles, p10, median and max", () => {
 test("estimateOpenFee is affine in the multiplier and matches the live Testnet quotes", () => {
   close(estimateOpenFee(0), DEFAULT_FEE_MODEL.a);
   close(estimateOpenFee(1), DEFAULT_FEE_MODEL.a + DEFAULT_FEE_MODEL.b);
-  close(estimateOpenFee(37.3), 0.316, 0.001); // preflight at 37.3x quoted 0.316 FLOP
-  close(estimateOpenFee(8.64), 0.0736, 0.001);
+  // 0.3.0 to 0.9.0 quotes were taken on the forceOpen placeholder; that model is kept for reproducing them
+  close(estimateOpenFee(37.3, PLACEHOLDER_FEE_MODEL), 0.316, 0.001); // preflight at 37.3x quoted 0.316 FLOP
+  close(estimateOpenFee(8.64, PLACEHOLDER_FEE_MODEL), 0.0736, 0.001);
+  // 0.10.0: the default is the profiled open the CLI really submits (live queryInfo: 0.486163 FLOP at 41.817655x; 0.5371 at 46.2x per the 0.9.0 notes)
+  assert.equal(DEFAULT_FEE_MODEL, PROFILED_FEE_MODEL);
+  close(estimateOpenFee(41.817655), 0.486163, 0.0005);
+  close(estimateOpenFee(46.2), 0.5371, 0.001);
   close(estimateOpenFee(10, { a: 1, b: 2 }), 21);
   assert.throws(() => estimateOpenFee(-1), /multiplier/);
 });
 test("maxMultiplierThatFits round-trips through estimateOpenFee", () => {
-  const m = maxMultiplierThatFits({ free: 0.391225, escrow: 0.01 });
-  close(m, 22.47, 0.01);
+  const m = maxMultiplierThatFits({ free: 0.391225, escrow: 0.01 }); // 22.47 on the old placeholder model
+  close(m, 16.37, 0.01);
+  close(maxMultiplierThatFits({ free: 0.391225, escrow: 0.01 }, PLACEHOLDER_FEE_MODEL), 22.47, 0.01);
   close(0.01 + 2 * estimateOpenFee(m), 0.391225, 1e-9);
   close(maxMultiplierThatFits({ free: 10.391225, escrow: 0.5, feeSafety: 1 }), (9.891225 - DEFAULT_FEE_MODEL.a) / DEFAULT_FEE_MODEL.b, 1e-6);
 });

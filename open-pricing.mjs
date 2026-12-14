@@ -37,10 +37,17 @@ export function buildOpenCalls(api, { address, escrow, maxDurationBlocks }) {
   return { calls, errors };
 }
 
-/** Fake-sign each built call at `at` and ask queryInfo. Returns { fees: {name: bigint}, errors: {name: msg} }. */
+const toBig = (v) => BigInt(typeof v === "bigint" || typeof v === "number" || typeof v === "string" ? v : v.toString());
+
+/**
+ * Fake-sign each built call at `at` and ask queryInfo. Returns { fees: {name: bigint}, errors: {name: msg}, details: {name: {baseFee, lenFee, adjustedWeightFee}} }.
+ * 0.10.0: also asks transactionPaymentApi.queryFeeDetails (read-only, same fake-signed bytes) so a caller can split the fee into the fixed part and the part
+ * that scales with the multiplier. That call is best effort: a node without it just leaves `details` empty and never changes `fees`.
+ */
 export async function priceOpenCalls({ api, at, address, head, header, nonce, calls }) {
   const fees = {};
   const errors = {};
+  const details = {};
   for (const [name, tx] of Object.entries(calls)) {
     try {
       const encoded = at.tx(tx.toU8a()).signFake(address, {
@@ -53,9 +60,14 @@ export async function priceOpenCalls({ api, at, address, head, header, nonce, ca
       }).toU8a();
       const info = await at.call.transactionPaymentApi.queryInfo(encoded, encoded.length);
       fees[name] = BigInt(info.partialFee.toString());
+      try {
+        const inc = (await at.call.transactionPaymentApi.queryFeeDetails(encoded, encoded.length)).inclusionFee;
+        const f = inc && (inc.isSome === false ? null : inc.isSome ? inc.unwrap() : inc);
+        if (f) details[name] = { baseFee: toBig(f.baseFee), lenFee: toBig(f.lenFee), adjustedWeightFee: toBig(f.adjustedWeightFee) };
+      } catch { /* queryFeeDetails is optional */ }
     } catch (e) { errors[name] = errText(e); }
   }
-  return { fees, errors };
+  return { fees, errors, details };
 }
 
 const good = (v) => typeof v === "bigint" && v > 0n;
@@ -81,5 +93,9 @@ export async function quoteOpenFee({ api, at, address, head, header, nonce, escr
   const priced = await priceOpenCalls({ api, at, address, head, header, nonce, calls: built.calls });
   const picked = pickOpenFee(priced.fees);
   const problems = { ...built.errors, ...priced.errors };
-  return { ...picked, byCall: priced.fees, placeholderFee: good(priced.fees.placeholder) ? priced.fees.placeholder : null, problems };
+  // Split of the chosen call's fee (profiled first, then plain), kept only when baseFee + lenFee + adjustedWeightFee adds up to that fee exactly.
+  const chosen = picked.priced[0] === "placeholder" ? "placeholder" : (good(priced.fees.profiled) && priced.fees.profiled === picked.fee ? "profiled" : "plain");
+  const d = priced.details[chosen];
+  const feeDetails = d && d.baseFee + d.lenFee + d.adjustedWeightFee === picked.fee ? { call: chosen, ...d } : null;
+  return { ...picked, byCall: priced.fees, feeDetails, placeholderFee: good(priced.fees.placeholder) ? priced.fees.placeholder : null, problems };
 }

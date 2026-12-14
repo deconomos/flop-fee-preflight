@@ -4,10 +4,15 @@
 //   2. fee-multiplier   finalized transactionPayment.nextFeeMultiplier <= --max-mult (same state flop-fee-preflight decides on)
 //   3. faucet health    GET /limits (+ /health, /chain) via refill-log; advisory unless --require-faucet
 //   4. session dry-run  (optional, --session-dry-run) run the session runner with --dry-run ONLY and require wouldSubmit:true
+// Open fee (0.10.0): with a live connection the fee is priced on the real openChannelWithProfiledOffer call (open-pricing.mjs, same as flop-fee-preflight)
+// and every number is labelled with fee_source ("profiled", "offer"); the requirement at the ceiling uses a model derived from that same live reading.
+// Without a live price (--no-live-fee, or the quote failed) it falls back to the offline model derived for the profiled call (fee-model.mjs) and says "model-profiled".
 // It never loads a key, never signs, never submits, never sends a claim. The only child process is the runner, always with --dry-run.
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { DEFAULT_FEE_MODEL, estimateOpenFee } from "./fee-windows.mjs";
+import { liveModel } from "./fee-model.mjs";
+import { FEE_SOURCE, quoteOpenFee } from "./open-pricing.mjs";
 import { formatFlop, multiplierToNumber, parseFlop } from "./lib.mjs";
 import { parseEndpoints } from "./rpc.mjs";
 import { appendJsonl, redact, redactString, snapshot } from "./refill-log.mjs";
@@ -25,6 +30,7 @@ export const PREARM_USAGE = `usage: flop-pre-arm --address <SS58> [options]
   --min-free <FLOP>       override: require at least this much free FLOP instead of the computed requirement
   --require-faucet        make a faucet that is not open/accepting a no-go (default: reported only, because after a refill lands the faucet no longer matters)
   --skip-faucet           do not read the faucet at all
+  --no-live-fee           do not price the open live (queryInfo on a fake-signed call); use the offline model derived for the profiled call (fee_source "model-profiled")
   --session-dry-run       also run the session runner with --dry-run (never live) and require wouldSubmit:true
   --runner <path>         session runner script for --session-dry-run (default $FLOP_SESSION_RUNNER)
   --runner-arg <arg>      extra runner argument, repeatable (e.g. --runner-arg=--directory); --dry-run is always added, and key/live flags are refused
@@ -44,7 +50,7 @@ const flopArg = (name, text) => { try { parseFlop(text); } catch { throw new Err
 const posNum = (name, text) => { const v = Number(text); if (text === "" || !Number.isFinite(v) || v <= 0) throw new Error("invalid value for " + name + ": " + text); return v; };
 
 export function parsePreArmArgs(argv, env = process.env) {
-  const o = { address: null, ...DEFAULTS, minFree: null, requireFaucet: false, skipFaucet: false, sessionDryRun: false, runner: env.FLOP_SESSION_RUNNER || null, runnerArgs: [], rpc: [], log: null, help: false };
+  const o = { address: null, ...DEFAULTS, minFree: null, requireFaucet: false, skipFaucet: false, liveFee: true, sessionDryRun: false, runner: env.FLOP_SESSION_RUNNER || null, runnerArgs: [], rpc: [], log: null, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => { if (i + 1 >= argv.length) throw new Error(a + " needs a value"); return argv[++i]; };
@@ -56,6 +62,7 @@ export function parsePreArmArgs(argv, env = process.env) {
     else if (a === "--min-free") o.minFree = flopArg(a, next());
     else if (a === "--require-faucet") o.requireFaucet = true;
     else if (a === "--skip-faucet") o.skipFaucet = true;
+    else if (a === "--no-live-fee") o.liveFee = false;
     else if (a === "--session-dry-run") o.sessionDryRun = true;
     else if (a === "--runner") o.runner = next();
     else if (a === "--runner-arg") { const v = next(); if (FORBIDDEN_RUNNER_ARG.test(v)) throw new Error("refused runner argument " + v.split("=")[0]); o.runnerArgs.push(v); }
@@ -73,6 +80,9 @@ export function parsePreArmArgs(argv, env = process.env) {
   return o;
 }
 
+/** fee_source label when no live price is used: the offline model derived for the openChannelWithProfiledOffer call (fee-model.mjs). */
+export const OFFLINE_SOURCE = "model-profiled";
+
 const toPlanck = (flop) => BigInt(Math.round(flop * 1e9)) * 10n ** 9n;
 
 /** Free FLOP needed for escrow + reserved open fee + post-session reserve, at a given multiplier. Pure, in plancks. */
@@ -84,16 +94,24 @@ export function requiredFree(o, multiplier, model = DEFAULT_FEE_MODEL) {
 
 /** Check 1. The requirement is taken at the multiplier CEILING, so a pass means the session can fit at any multiplier the gate accepts. */
 export function checkBalance(freePlanck, reading, o) {
-  const atCeiling = requiredFree(o, o.maxMult);
-  const now = requiredFree(o, reading.multiplier);
+  const model = reading.feeModel || DEFAULT_FEE_MODEL;
+  const atCeiling = requiredFree(o, o.maxMult, model);
+  const now = requiredFree(o, reading.multiplier, model);
   const pass = freePlanck >= atCeiling;
-  return { pass, free_flop: formatFlop(freePlanck), required_at_ceiling_flop: formatFlop(atCeiling), required_now_flop: formatFlop(now), shortfall_flop: pass ? "0.000000" : formatFlop(atCeiling - freePlanck), escrow_flop: o.escrow, reasons: pass ? [] : ["balance_below_required"] };
+  return { pass, fee_source: reading.feeModel ? reading.feeSource : OFFLINE_SOURCE, free_flop: formatFlop(freePlanck), required_at_ceiling_flop: formatFlop(atCeiling), required_now_flop: formatFlop(now), shortfall_flop: pass ? "0.000000" : formatFlop(atCeiling - freePlanck), escrow_flop: o.escrow, reasons: pass ? [] : ["balance_below_required"] };
 }
 
-/** Check 2. */
+/**
+ * Check 2. est_open_fee_flop is the live profiled fee when the reading carries one (reading.openFee, plancks, with reading.feeSource), otherwise the offline model.
+ * est_open_fee_model_flop always shows the offline model at the same multiplier so the two can be compared.
+ */
 export function checkMultiplier(reading, o, model = DEFAULT_FEE_MODEL) {
   const pass = reading.multiplier <= o.maxMult;
-  return { pass, multiplier: reading.multiplier, max_mult: o.maxMult, est_open_fee_flop: Math.round(estimateOpenFee(reading.multiplier, model) * 1e6) / 1e6, block: reading.block ?? null, reasons: pass ? [] : ["fee_multiplier_above_max"] };
+  const r6 = (x) => Math.round(x * 1e6) / 1e6;
+  const modelFee = estimateOpenFee(reading.multiplier, model);
+  const live = typeof reading.openFee === "bigint" && reading.openFee > 0n;
+  const fee = live ? Number(reading.openFee) / 1e18 : modelFee;
+  return { pass, multiplier: reading.multiplier, max_mult: o.maxMult, est_open_fee_flop: r6(fee), fee_source: live ? reading.feeSource : OFFLINE_SOURCE, est_open_fee_model_flop: r6(modelFee), ...(reading.feeProblem ? { fee_problem: reading.feeProblem } : {}), block: reading.block ?? null, reasons: pass ? [] : ["fee_multiplier_above_max"] };
 }
 
 /** Check 3. Gating only with --require-faucet. */
@@ -149,6 +167,7 @@ export async function preArm({ readChain, readFaucet, runSession, o, now = Date.
   try { chain = await readChain(); }
   catch (e) { out.exit_code = EXIT.ERROR; out.error = redactString(String((e && e.message) || e)).slice(0, 160); out.reasons = ["chain_unreadable"]; return out; }
   out.finalized_block = chain.block ?? null;
+  out.fee_source = chain.openFee !== undefined && chain.feeSource ? chain.feeSource : OFFLINE_SOURCE;
   out.checks.balance = checkBalance(chain.free, chain, o);
   out.checks.fee_multiplier = checkMultiplier(chain, o);
   if (o.skipFaucet) out.checks.faucet = checkFaucet(null, o);
@@ -168,8 +187,28 @@ export async function preArm({ readChain, readFaucet, runSession, o, now = Date.
   return out;
 }
 
+/**
+ * Live open fee at the same finalized head the multiplier was read at: the real openChannelWithProfiledOffer call, fake-signed and priced with queryInfo
+ * (open-pricing.mjs, the code flop-fee-preflight uses). Never throws: on any failure it returns { feeProblem } and the caller uses the offline model.
+ * Returns { openFee (plancks), feeSource, feeModel } where feeModel = { a, b, source } is derived from the same reading, so the requirement at the
+ * ceiling follows the live call too. A placeholder-only quote is NOT used (it runs about 27% low): that case falls back to the offline model.
+ */
+export async function liveOpenFee({ api, at, head, header, address, nonce, escrow, raw, multiplier, quote = quoteOpenFee }) {
+  try {
+    let blockMs = 6000n;
+    try { blockMs = BigInt(at.consts.babe.expectedBlockTime.toString()) || blockMs; } catch { /* default */ }
+    const maxDurationBlocks = (1200n * 1000n + blockMs - 1n) / blockMs;
+    const q = await quote({ api, at, address, head, header, nonce, escrow, maxDurationBlocks });
+    if (q.feeSource === FEE_SOURCE.FALLBACK) return { feeProblem: "only the forceOpen placeholder priced (" + Object.keys(q.problems || {}).join(",") + "); using the offline profiled model" };
+    if (!(multiplier > 0)) return { feeProblem: "multiplier is 0, cannot derive a slope; using the offline profiled model" };
+    const feeModel = q.feeDetails ? liveModel(q.feeDetails, raw)
+      : { a: DEFAULT_FEE_MODEL.a, b: (Number(q.fee) / 1e18 - DEFAULT_FEE_MODEL.a) / multiplier, source: "live-scaled" };
+    return { openFee: q.fee, feeSource: q.feeSource, feeModel };
+  } catch (e) { return { feeProblem: redactString(String((e && e.message) || e)).slice(0, 120) }; }
+}
+
 /** Reader on FailoverRpc: finalized free balance (highest of 2 finalized heads) and nextFeeMultiplier at that head. Read-only. */
-export function makeChainReader({ rpcs, highestFinalized, address }) {
+export function makeChainReader({ rpcs, highestFinalized, address, liveFee = true, escrow = parseFlop(DEFAULTS.escrow), quote = quoteOpenFee }) {
   return async () => {
     const probe = await highestFinalized(rpcs);
     const winner = rpcs[probe.best.slot];
@@ -180,7 +219,9 @@ export function makeChainReader({ rpcs, highestFinalized, address }) {
       const at = await api.at(hash);
       const account = await at.query.system.account(address);
       const raw = BigInt((await at.query.transactionPayment.nextFeeMultiplier()).toString());
-      return { block: header.number.toNumber(), free: BigInt(account.data.free.toString()), multiplier: multiplierToNumber(raw) };
+      const reading = { block: header.number.toNumber(), free: BigInt(account.data.free.toString()), multiplier: multiplierToNumber(raw) };
+      if (liveFee) Object.assign(reading, await liveOpenFee({ api, at, head: hash, header, address, nonce: account.nonce, escrow, raw, multiplier: reading.multiplier, quote }));
+      return reading;
     }, "pre-arm chain read");
   };
 }
@@ -193,9 +234,10 @@ async function main(argv = process.argv.slice(2)) {
   const mk = (i) => new FailoverRpc({ ApiPromise, WsProvider, HttpProvider, endpoints: o.endpoints, startIndex: i, label: "pre-arm" + i, maxAttempts: 4, connectTimeoutMs: 10000 });
   const rpcs = [mk(0), mk(1)];
   try {
+    if (o.liveFee) { const { cryptoWaitReady } = await import("@polkadot/util-crypto"); await cryptoWaitReady(); }
     const res = await preArm({
       o,
-      readChain: makeChainReader({ rpcs, highestFinalized, address: o.address }),
+      readChain: makeChainReader({ rpcs, highestFinalized, address: o.address, liveFee: o.liveFee, escrow: parseFlop(o.escrow) }),
       readFaucet: () => snapshot(),
       runSession: () => runSessionDryRun({ runner: o.runner, args: o.runnerArgs, timeoutSec: o.sessionTimeoutSec }),
     });

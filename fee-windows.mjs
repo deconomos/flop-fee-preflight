@@ -3,11 +3,16 @@
 // Why: a failed dispatch still pays its fee and the open fee scales with the fee multiplier (see lib.mjs decide()). Knowing when
 // the multiplier is usually low tells you when a session open fits, instead of retrying blind.
 import { OFFICIAL_RPC, isRateLimit, parseEndpoints } from "./rpc.mjs";
+import { PLACEHOLDER_FEE_MODEL, PROFILED_FEE_MODEL } from "./fee-model.mjs";
+
+export { PLACEHOLDER_FEE_MODEL, PROFILED_FEE_MODEL };
 
 export const DEFAULT_TZ = "America/New_York";
-// fee = a + b * multiplier, in FLOP, for the preflight quote (escrow 0.5, 1200 s). Base and length fees are not scaled by the
-// multiplier, the weight fee is. Fitted from live queryInfo points on Testnet (max residual 2e-9 FLOP).
-export const DEFAULT_FEE_MODEL = { a: 0.000522449, b: 0.00845929 };
+// fee = a + b * multiplier, in FLOP. Base and length fees are not scaled by the multiplier, the weight fee is.
+// Since 0.10.0 this is the model of the call the official CLI/SDK really submits (openChannelWithProfiledOffer), derived from a live
+// queryFeeDetails reading in fee-model.mjs (PROFILED_CALIBRATION). 0.3.0 to 0.9.0 used PLACEHOLDER_FEE_MODEL, fitted on the forceOpen
+// placeholder, which runs about 27% low: b 0.00845929 versus 0.011613 FLOP per 1x. Pass PLACEHOLDER_FEE_MODEL as the model to reproduce old numbers.
+export const DEFAULT_FEE_MODEL = PROFILED_FEE_MODEL;
 
 /** Linear-interpolation percentile (p in 0..1) of a list of numbers. */
 export function percentile(values, p) {

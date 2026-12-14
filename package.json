@@ -1,6 +1,6 @@
 {
   "name": "flop-fee-preflight",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Read-only fee preflight for FLOP Testnet channel opens (priced on the real openChannelWithProfiledOffer call) with multi-RPC failover, a faucet status diagnostic, a historical fee-window analyzer, a cheap-window watcher, a redacting refill logger and a single go/no-go pre-arm check and a read-only lane selector for choosing independent miners and an offline by-hour report joining claim attempts with fee samples and a no-serve filter (flop-noserve, flop-lanes --max-noserve-rate) that ranks down or drops miners that open channels and never serve them.",
   "type": "module",
   "license": "MIT",
@@ -13,18 +13,20 @@
     "flop-refill-log": "./refill-log.mjs",
     "flop-lanes": "./lanes.mjs",
     "flop-hour-report": "./hour-report.mjs",
-    "flop-noserve": "./noserve.mjs"
+    "flop-noserve": "./noserve.mjs",
+    "flop-fee-calibrate": "./calibrate.mjs"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "node --check preflight.mjs && node --check lib.mjs && node --check rpc.mjs && node --check faucet.mjs && node --check faucet-diag.mjs && node --check fee-windows.mjs && node --check windows.mjs && node --check watch-fee.mjs && node --check watch.mjs && node --check refill-log.mjs && node --check pre-arm.mjs && node --check lanes.mjs && node --check hours.mjs && node --check hour-report.mjs && node --check noserve.mjs && node --check open-pricing.mjs",
+    "check": "node --check preflight.mjs && node --check lib.mjs && node --check rpc.mjs && node --check faucet.mjs && node --check faucet-diag.mjs && node --check fee-windows.mjs && node --check windows.mjs && node --check watch-fee.mjs && node --check watch.mjs && node --check refill-log.mjs && node --check pre-arm.mjs && node --check lanes.mjs && node --check hours.mjs && node --check hour-report.mjs && node --check noserve.mjs && node --check open-pricing.mjs && node --check fee-model.mjs && node --check calibrate.mjs",
     "windows": "node windows.mjs",
     "watch": "node watch.mjs",
     "pre-arm": "node pre-arm.mjs",
     "refill-log": "node refill-log.mjs",
     "lanes": "node lanes.mjs",
     "hours": "node hour-report.mjs",
-    "noserve": "node noserve.mjs"
+    "noserve": "node noserve.mjs",
+    "calibrate": "node calibrate.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -42,6 +44,7 @@
     "miners",
     "lanes",
     "noserve",
-    "open-pricing"
+    "open-pricing",
+    "fee-model"
   ]
 }

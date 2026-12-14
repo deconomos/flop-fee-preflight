@@ -45,8 +45,8 @@ test("parseWatchArgs rejects bad input and enforces the minimum poll interval", 
 });
 
 test("evaluate: multiplier gate, open-fee gate and balance fit gate", () => {
-  const o = opts(["--max-mult", "15", "--max-open-fee", "0.1", "--balance", "0.6", "--escrow", "0.5"]);
-  assert.deepEqual(evaluate({ multiplier: 10 }, o).reasons, ["balance_insufficient"]); // 0.5 + 2 x 0.0911 > 0.6
+  const o = opts(["--max-mult", "15", "--max-open-fee", "0.15", "--balance", "0.6", "--escrow", "0.5"]);
+  assert.deepEqual(evaluate({ multiplier: 10 }, o).reasons, ["balance_insufficient"]); // 0.5 + 2 x 0.1167 > 0.6 (fee 0.1167 is under the 0.15 cap); 0.0911 and a 0.1 cap before 0.10.0
   assert.deepEqual(evaluate({ multiplier: 20 }, o).reasons, ["multiplier_above_max", "open_fee_above_max", "balance_insufficient"]);
   const o2 = opts(["--max-mult", "15"]);
   assert.equal(evaluate({ multiplier: 15 }, o2).ok, true); // boundary is inclusive
@@ -100,13 +100,13 @@ test("--timeout-min 0 waits without a deadline until the window opens", async ()
 
 test("balance + escrow fit gating: cheap multiplier but balance too small keeps waiting, then fits", async () => {
   const c = clock(); const r = script([4, 3.5, 3]);
-  // 0.5 escrow + 2 x fee must fit in 0.55: fits only when the fee <= 0.025 FLOP, i.e. multiplier <= about 2.9
+  // 0.5 escrow + 2 x fee must fit in 0.55: fits only when the fee <= 0.025 FLOP, i.e. multiplier <= about 2.1 (2.9 on the pre-0.10.0 placeholder model)
   const o = opts(["--balance", "0.55", "--escrow", "0.5", "--interval-sec", "5", "--timeout-min", "1"]);
   const res = await watchFee({ readMultiplier: r, now: c.now, sleep: c.sleep, o });
   assert.equal(res.status, "timeout"); assert.equal(res.binding_limit, "balance_fit"); assert.deepEqual(res.reasons, ["balance_insufficient"]);
-  const c2 = clock(); const r2 = script([4, 2.5]);
+  const c2 = clock(); const r2 = script([4, 2.0]);
   const res2 = await watchFee({ readMultiplier: r2, now: c2.now, sleep: c2.sleep, o: { ...o, timeoutMin: 0 } });
-  assert.equal(res2.status, "open"); assert.equal(res2.multiplier, 2.5); assert.ok(res2.required_flop <= 0.55);
+  assert.equal(res2.status, "open"); assert.equal(res2.multiplier, 2.0); assert.ok(res2.required_flop <= 0.55);
 });
 test("balance that can never fit: exit 2 'unreachable' at once, without reading or sleeping", async () => {
   const c = clock(); const r = script([1]);
