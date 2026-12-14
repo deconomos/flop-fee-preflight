@@ -1,0 +1,258 @@
+{
+ "data": [
+  {
+   "miner": "511111111111111111111111111111111111111111111111",
+   "offer": {
+    "miner": "511111111111111111111111111111111111111111111111",
+    "minEscrow": "500000000000000000",
+    "expiry": "2000",
+    "maxDuration": "1200",
+    "nonce": "100",
+    "modelHash": "0xabababababababababababababababababababababababababababababababab"
+   },
+   "publishedAt": 1797199999000,
+   "venue": null,
+   "onChainFacts": {
+    "active": true,
+    "reliability": {
+     "miner": "511111111111111111111111111111111111111111111111",
+     "settledCount": 3,
+     "settledVolumeGn": "1",
+     "timeoutCount": 1,
+     "voidedCount": 0,
+     "forceOpenExpiredCount": 0,
+     "lastFailedAcks": 0,
+     "offerOpenFailedCount": 0,
+     "lastFailedOfferOpens": 0,
+     "offerOpenFailureEvidence": "weak_unattributed_timeout",
+     "ghost": {
+      "issued": 1,
+      "completed": 1,
+      "expired": 0,
+      "incorrect": 0
+     }
+    }
+   }
+  },
+  {
+   "miner": "522222222222222222222222222222222222222222222222",
+   "offer": {
+    "miner": "522222222222222222222222222222222222222222222222",
+    "minEscrow": "500000000000000000",
+    "expiry": "2000",
+    "maxDuration": "1200",
+    "nonce": "101",
+    "modelHash": "0xabababababababababababababababababababababababababababababababab"
+   },
+   "publishedAt": 1797199998000,
+   "venue": null,
+   "onChainFacts": {
+    "active": true
+   }
+  },
+  {
+   "miner": "533333333333333333333333333333333333333333333333",
+   "offer": {
+    "miner": "533333333333333333333333333333333333333333333333",
+    "minEscrow": "500000000000000000",
+    "expiry": "2000",
+    "maxDuration": "1200",
+    "nonce": "102",
+    "modelHash": "0xabababababababababababababababababababababababababababababababab"
+   },
+   "publishedAt": 1797199997000,
+   "venue": null,
+   "onChainFacts": {
+    "active": true,
+    "reliability": {
+     "miner": "533333333333333333333333333333333333333333333333",
+     "settledCount": 10,
+     "settledVolumeGn": "1",
+     "timeoutCount": 40,
+     "voidedCount": 0,
+     "forceOpenExpiredCount": 0,
+     "lastFailedAcks": 0,
+     "offerOpenFailedCount": 0,
+     "lastFailedOfferOpens": 0,
+     "offerOpenFailureEvidence": "weak_unattributed_timeout",
+     "ghost": {
+      "issued": 1,
+      "completed": 1,
+      "expired": 0,
+      "incorrect": 0
+     }
+    }
+   }
+  },
+  {
+   "miner": "5aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "offer": {
+    "miner": "5aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "minEscrow": "500000000000000000",
+    "expiry": "2000",
+    "maxDuration": "1200",
+    "nonce": "103",
+    "modelHash": "0xabababababababababababababababababababababababababababababababab"
+   },
+   "publishedAt": 1797199996000,
+   "venue": null,
+   "onChainFacts": {
+    "active": true,
+    "reliability": {
+     "miner": "5aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "settledCount": 1500,
+     "settledVolumeGn": "1",
+     "timeoutCount": 100,
+     "voidedCount": 0,
+     "forceOpenExpiredCount": 0,
+     "lastFailedAcks": 0,
+     "offerOpenFailedCount": 0,
+     "lastFailedOfferOpens": 0,
+     "offerOpenFailureEvidence": "weak_unattributed_timeout",
+     "ghost": {
+      "issued": 1,
+      "completed": 1,
+      "expired": 0,
+      "incorrect": 0
+     }
+    }
+   }
+  },
+  {
+   "miner": "5bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "offer": {
+    "miner": "5bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "minEscrow": "500000000000000000",
+    "expiry": "2000",
+    "maxDuration": "1200",
+    "nonce": "104",
+    "modelHash": "0xabababababababababababababababababababababababababababababababab"
+   },
+   "publishedAt": 1797199995000,
+   "venue": null,
+   "onChainFacts": {
+    "active": true,
+    "reliability": {
+     "miner": "5bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "settledCount": 1200,
+     "settledVolumeGn": "1",
+     "timeoutCount": 400,
+     "voidedCount": 0,
+     "forceOpenExpiredCount": 0,
+     "lastFailedAcks": 0,
+     "offerOpenFailedCount": 0,
+     "lastFailedOfferOpens": 0,
+     "offerOpenFailureEvidence": "weak_unattributed_timeout",
+     "ghost": {
+      "issued": 1,
+      "completed": 1,
+      "expired": 0,
+      "incorrect": 0
+     }
+    }
+   }
+  },
+  {
+   "miner": "5ccccccccccccccccccccccccccccccccccccccccccccccc",
+   "offer": {
+    "miner": "5ccccccccccccccccccccccccccccccccccccccccccccccc",
+    "minEscrow": "500000000000000000",
+    "expiry": "2000",
+    "maxDuration": "1200",
+    "nonce": "105",
+    "modelHash": "0xabababababababababababababababababababababababababababababababab"
+   },
+   "publishedAt": 1797199994000,
+   "venue": null,
+   "onChainFacts": {
+    "active": true,
+    "reliability": {
+     "miner": "5ccccccccccccccccccccccccccccccccccccccccccccccc",
+     "settledCount": 1000,
+     "settledVolumeGn": "1",
+     "timeoutCount": 250,
+     "voidedCount": 0,
+     "forceOpenExpiredCount": 0,
+     "lastFailedAcks": 0,
+     "offerOpenFailedCount": 0,
+     "lastFailedOfferOpens": 0,
+     "offerOpenFailureEvidence": "weak_unattributed_timeout",
+     "ghost": {
+      "issued": 1,
+      "completed": 1,
+      "expired": 0,
+      "incorrect": 0
+     }
+    }
+   }
+  },
+  {
+   "miner": "5ddddddddddddddddddddddddddddddddddddddddddddddd",
+   "offer": {
+    "miner": "5ddddddddddddddddddddddddddddddddddddddddddddddd",
+    "minEscrow": "500000000000000000",
+    "expiry": "2000",
+    "maxDuration": "1200",
+    "nonce": "106",
+    "modelHash": "0xabababababababababababababababababababababababababababababababab"
+   },
+   "publishedAt": 1797199993000,
+   "venue": null,
+   "onChainFacts": {
+    "active": true,
+    "reliability": {
+     "miner": "5ddddddddddddddddddddddddddddddddddddddddddddddd",
+     "settledCount": 1000,
+     "settledVolumeGn": "1",
+     "timeoutCount": 0,
+     "voidedCount": 5,
+     "forceOpenExpiredCount": 10,
+     "lastFailedAcks": 10,
+     "offerOpenFailedCount": 900,
+     "lastFailedOfferOpens": 900,
+     "offerOpenFailureEvidence": "weak_unattributed_timeout",
+     "ghost": {
+      "issued": 1,
+      "completed": 1,
+      "expired": 0,
+      "incorrect": 0
+     }
+    }
+   }
+  },
+  {
+   "miner": "5eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "offer": {
+    "miner": "5eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "minEscrow": "500000000000000000",
+    "expiry": "2000",
+    "maxDuration": "1200",
+    "nonce": "107",
+    "modelHash": "0xabababababababababababababababababababababababababababababababab"
+   },
+   "publishedAt": 1797199992000,
+   "venue": null,
+   "onChainFacts": {
+    "active": true,
+    "reliability": {
+     "miner": "5eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+     "settledCount": 1000,
+     "settledVolumeGn": "1",
+     "timeoutCount": 200,
+     "voidedCount": 50,
+     "forceOpenExpiredCount": 150,
+     "lastFailedAcks": 150,
+     "offerOpenFailedCount": 0,
+     "lastFailedOfferOpens": 0,
+     "offerOpenFailureEvidence": "weak_unattributed_timeout",
+     "ghost": {
+      "issued": 1,
+      "completed": 1,
+      "expired": 0,
+      "incorrect": 0
+     }
+    }
+   }
+  }
+ ]
+}
