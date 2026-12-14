@@ -65,7 +65,7 @@ Always check the RPC's genesis hash against the Testnet genesis in [llms.txt](ht
 
 ```sh
 npm run check   # syntax
-npm test        # decision logic, open pricing, failover, fee windows, watcher, refill logger, pre-arm; no network
+npm test        # decision logic, open pricing, fee model, failover, fee windows, watcher, refill logger, pre-arm; no network
 ```
 
 ## 0.9.0: Price the open on the real call
@@ -83,7 +83,22 @@ npm test        # decision logic, open pricing, failover, fee windows, watcher, 
 
 `live_fee_flop` keeps its name and is now the chosen fee, so `reserve_flop`, `required_flop` and `max_safe_escrow_flop` follow it. If no call can be priced the tool exits 2 with `submitted:false` (fail closed) rather than using a zero fee. The module is `open-pricing.mjs` (`buildOpenCalls`, `priceOpenCalls`, `pickOpenFee`, `quoteOpenFee`); nothing is signed with a real key and nothing is submitted.
 
-Not changed: the fitted fee model in `fee-windows.mjs` (`estimateOpenFee`, used by `flop-pre-arm`, `flop-fee-watch` and `flop-fee-windows`) was fitted on the placeholder, so its offline estimates still run low by the same ratio. Use the live `preflight` number for the go/no-go on a real open.
+0.9.0 left the fitted offline fee model (`estimateOpenFee`, used by `flop-pre-arm`, `flop-fee-watch` and `flop-fee-windows`) on the placeholder, so those estimates still ran low by the same ratio. 0.10.0 fixes that, see below.
+
+## 0.10.0: Pre-arm and the offline model price the profiled call
+
+**`flop-pre-arm` (live).** With a connection it prices the real open at the same finalized head it reads the multiplier at, using the 0.9.0 code (`quoteOpenFee`). `est_open_fee_flop` is that live fee, and the free-FLOP requirement at the `--max-mult` ceiling uses a linear model derived from the same reading (`queryFeeDetails`: fee = baseFee + lenFee + weightFee x multiplier), so the requirement is exact at the live multiplier and linear in it. New fields: `fee_source` (top level, in `checks.balance` and in `checks.fee_multiplier`: `profiled`, `offer` or `model-profiled`), `est_open_fee_model_flop` (the offline model at the same multiplier, to compare) and `fee_problem` (only if live pricing failed, in which case pre-arm falls back to the offline model rather than failing). A quote that only priced the `forceOpen` placeholder is never used (it runs about 27% low). `--no-live-fee` skips live pricing and uses the offline model (`fee_source: "model-profiled"`). Nothing is signed or submitted; the fake signature in `queryInfo` is the same as in `flop-fee-preflight`.
+
+**Offline model.** `DEFAULT_FEE_MODEL` in `fee-windows.mjs` (`flop-fee-watch`, `flop-fee-windows`, pre-arm without a live price) is `PROFILED_FEE_MODEL` from `fee-model.mjs`:
+
+| | a (FLOP) | b (FLOP per 1x) |
+| --- | --- | --- |
+| 0.3.0 to 0.9.0, `forceOpen` placeholder (`PLACEHOLDER_FEE_MODEL`) | 0.000522449 | 0.00845929 |
+| 0.10.0, `openChannelWithProfiledOffer` (`PROFILED_FEE_MODEL`) | 0.00052245 | 0.011613 |
+
+It is not hand-fitted: `modelFromFeeDetails` computes `a = baseFee + lenFee` and `b = adjustedWeightFee / multiplier` from the reading stored in `PROFILED_CALIBRATION` (Testnet block 1382831, multiplier 41.817655x: baseFee 522445000000000, lenFee 2460000000, adjustedWeightFee 0x06bd57528b6ce3a8 plancks). The slope ratio to the placeholder, 1.3728, equals the runtime weight ratio of the two calls (refTime 2322657000 / 1691858000), so it is the call's weight and not a fudge factor. The per-1x cost seen live as fee / multiplier (0.011625) is slightly above `b` because it includes the fixed `a`. Constants to re-derive if the runtime weights change: run `flop-fee-calibrate --address <SS58>` (read-only; `node calibrate.mjs`), which prints the new `calibration` object, the derived `{ a, b }` and `drift_pct` of the shipped model against the live fee (0 right after calibrating).
+
+Effect: pre-arm's requirement at 15x is 1.3494 FLOP (was 1.2547); at 43.98x the offline estimate is about 0.51 FLOP where 0.9.0 read 0.372574. `flop-fee-watch --balance` and `flop-fee-windows` use the same model, so their ceilings and open-fee columns move with it.
 
 ## License
 
@@ -106,7 +121,7 @@ npm test
 
 ## 0.3.0: Historical fee-window analyzer
 
-The open fee is affine in `transactionPayment.nextFeeMultiplier` (about `0.00052 + 0.00846 x multiplier` FLOP for the preflight quote), and the multiplier on Testnet has swung between about 1x and 86x within a day. A failed open still pays its fee, so the useful question is not only "is it cheap now" but "when is it usually cheap".
+The open fee is affine in `transactionPayment.nextFeeMultiplier` (about `0.00052 + 0.01161 x multiplier` FLOP for the real profiled open since 0.10.0; it was `0.00052 + 0.00846 x multiplier` on the 0.3.0 to 0.9.0 placeholder model), and the multiplier on Testnet has swung between about 1x and 86x within a day. A failed open still pays its fee, so the useful question is not only "is it cheap now" but "when is it usually cheap".
 
 `flop-fee-windows` reads the multiplier at past blocks (read-only, raw storage at historical block hashes through the same failover RPC as the preflight), locates each block by its timestamp, and reports:
 
@@ -121,7 +136,7 @@ node windows.mjs --hours 72 --tz UTC --json
 
 Flags: `--hours` (default 24, max 168), `--step-minutes` (default 60), `--rpc url1,url2`, `--tz <IANA zone>`, `--json`, `--help`. Exit 0 on success, 2 on error. It never loads a key, signs or submits.
 
-Notes: the fee model is the fitted line above, not a per-block `queryInfo`, so treat open fees as estimates (run `flop-fee-preflight` for the live quote before any open). Hour-of-day medians mix regimes when the fee market changes over the window; read them next to the cheap runs and the date range. Public nodes prune old state, so long look-backs stop at the oldest readable block and say so in the `pruned` field. Use the helpers directly from `fee-windows.mjs` (`estimateOpenFee`, `maxMultiplierThatFits`, `bucketByHour`, `rankHours`, `cheapRuns`).
+Notes: the fee model is the line above (derived from a live `queryFeeDetails` reading, see 0.10.0), not a per-block `queryInfo`, so treat open fees as estimates (run `flop-fee-preflight` for the live quote before any open). Hour-of-day medians mix regimes when the fee market changes over the window; read them next to the cheap runs and the date range. Public nodes prune old state, so long look-backs stop at the oldest readable block and say so in the `pruned` field. Use the helpers directly from `fee-windows.mjs` (`estimateOpenFee`, `maxMultiplierThatFits`, `bucketByHour`, `rankHours`, `cheapRuns`).
 
 ## 0.4.0: Read-only fee-window watcher
 
@@ -138,7 +153,7 @@ npm run watch -- --once
 | --- | --- |
 | `--max-mult <N>` | open when the multiplier is at or below N (default 15) |
 | `--max-open-fee <FLOP>` | also require the estimated open fee at or below this |
-| `--escrow <FLOP>` | escrow for the fit check (default 0.5; the fee model is fitted at 0.5 FLOP / 1200 s) |
+| `--escrow <FLOP>` | escrow for the fit check (default 0.5; the fee model is the profiled-open model, see 0.10.0) |
 | `--balance <FLOP>` | also require escrow + fee-safety x fee to fit in this balance |
 | `--fee-safety <x>` | fee multiple reserved by the fit check (default 2, as the preflight) |
 | `--interval-sec <N>` | seconds between polls (default 30, minimum 5 so the public RPC is not hammered) |
@@ -189,8 +204,8 @@ node pre-arm.mjs --address <SS58> --session-dry-run --runner /path/to/run-sessio
 
 | Check | Passes when | Reason when it fails |
 | --- | --- | --- |
-| `balance` | finalized free FLOP >= escrow + fee-safety x fee **at the multiplier ceiling** + post-session reserve (defaults: 0.5 + 2 x fee(15x) + 0.5, about 1.2547 FLOP). `--min-free` overrides | `balance_below_required` |
-| `fee_multiplier` | finalized `nextFeeMultiplier` <= `--max-mult` (default 15) | `fee_multiplier_above_max` |
+| `balance` | finalized free FLOP >= escrow + fee-safety x fee **at the multiplier ceiling** + post-session reserve (defaults: 0.5 + 2 x fee(15x) + 0.5, about 1.3494 FLOP since 0.10.0, 1.2547 before). The fee is the live profiled open (`fee_source`), or the offline profiled model with `--no-live-fee`. `--min-free` overrides | `balance_below_required` |
+| `fee_multiplier` | finalized `nextFeeMultiplier` <= `--max-mult` (default 15); reports `est_open_fee_flop` with its `fee_source` | `fee_multiplier_above_max` |
 | `faucet` | reported only (verdict, queue, async claims, origin reached); gating with `--require-faucet`, off with `--skip-faucet` | `faucet_<verdict>` (only with `--require-faucet`) |
 | `session_dry_run` | with `--session-dry-run`: the runner, started with `--dry-run` **always**, exits 0 with `wouldSubmit: true`. Skipped when a cheaper gate already failed | `session_dry_run_would_not_submit`, `session_dry_run_failed`, `session_dry_run_timeout` |
 

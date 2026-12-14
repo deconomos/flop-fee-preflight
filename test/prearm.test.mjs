@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { spawnSync } from "node:child_process";
 import { DEFAULT_FEE_MODEL, estimateOpenFee } from "../fee-windows.mjs";
+import { PLACEHOLDER_FEE_MODEL } from "../fee-model.mjs";
 import { formatFlop, parseFlop } from "../lib.mjs";
 import { EXIT, PREARM_USAGE, checkBalance, checkFaucet, checkMultiplier, checkSessionDryRun, makeChainReader, parsePreArmArgs, preArm, requiredFree, runSessionDryRun } from "../pre-arm.mjs";
 
@@ -37,7 +38,8 @@ test("parsePreArmArgs rejects bad input, conflicting flags and any runner flag t
 
 test("requiredFree matches the runner's rule: escrow + fee-safety x fee + post-session reserve (about 1.2547 FLOP at 15x)", () => {
   const o = opts(); const req = requiredFree(o, 15);
-  close(Number(formatFlop(req)), 0.5 + 2 * estimateOpenFee(15) + 0.5, 1e-5); close(Number(formatFlop(req)), 1.2547, 5e-4);
+  close(Number(formatFlop(req)), 0.5 + 2 * estimateOpenFee(15) + 0.5, 1e-5); close(Number(formatFlop(req)), 1.3494, 5e-4); // 0.10.0 profiled model
+  close(Number(formatFlop(requiredFree(o, 15, PLACEHOLDER_FEE_MODEL))), 1.2547, 5e-4); // 0.5.0 to 0.9.0 placeholder model
   assert.ok(requiredFree(o, 50) > requiredFree(o, 15));
   assert.equal(requiredFree(opts(["--min-free", "3"]), 15), F("3"));
 });
@@ -47,7 +49,7 @@ test("checkBalance: the stranded 0.391225 FLOP wallet fails with the exact short
   const bad = checkBalance(F("0.391225"), r, o);
   assert.equal(bad.pass, false); assert.deepEqual(bad.reasons, ["balance_below_required"]); assert.equal(bad.free_flop, "0.391225");
   close(Number(bad.shortfall_flop), Number(bad.required_at_ceiling_flop) - 0.391225); assert.ok(Number(bad.required_now_flop) > Number(bad.required_at_ceiling_flop));
-  const good = checkBalance(F("1.3"), { multiplier: 10 }, o); assert.equal(good.pass, true); assert.equal(good.shortfall_flop, "0.000000");
+  const good = checkBalance(F("1.4"), { multiplier: 10 }, o); assert.equal(good.pass, true); assert.equal(good.shortfall_flop, "0.000000");
   const edge = requiredFree(o, 15); assert.equal(checkBalance(edge, r, o).pass, true); assert.equal(checkBalance(edge - 1n, r, o).pass, false);
 });
 
